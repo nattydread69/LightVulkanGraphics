@@ -991,9 +991,22 @@ if (BUILD_TESTING)
 			COMMAND ${GLSLC} -fshader-stage=comp -o ${LVG_TEST_COMPUTE_SPV} ${PROJECT_SOURCE_DIR}/tests/shaders/compute_selftest.comp
 			DEPENDS ${PROJECT_SOURCE_DIR}/tests/shaders/compute_selftest.comp
 		)
-		add_custom_target(LvgTestShaders DEPENDS ${LVG_TEST_COMPUTE_SPV})
+		set(LVG_TEST_CUSTOM_VERT_SPV "${SPV_DIR}/custom_textured_selftest.vert.spv")
+		set(LVG_TEST_CUSTOM_FRAG_SPV "${SPV_DIR}/custom_textured_selftest.frag.spv")
+		add_custom_command(
+			OUTPUT ${LVG_TEST_CUSTOM_VERT_SPV}
+			COMMAND ${GLSLC} -fshader-stage=vert -o ${LVG_TEST_CUSTOM_VERT_SPV} ${PROJECT_SOURCE_DIR}/tests/shaders/custom_textured_selftest.vert
+			DEPENDS ${PROJECT_SOURCE_DIR}/tests/shaders/custom_textured_selftest.vert
+		)
+		add_custom_command(
+			OUTPUT ${LVG_TEST_CUSTOM_FRAG_SPV}
+			COMMAND ${GLSLC} -fshader-stage=frag -o ${LVG_TEST_CUSTOM_FRAG_SPV} ${PROJECT_SOURCE_DIR}/tests/shaders/custom_textured_selftest.frag
+			DEPENDS ${PROJECT_SOURCE_DIR}/tests/shaders/custom_textured_selftest.frag
+		)
+		add_custom_target(LvgTestShaders DEPENDS ${LVG_TEST_COMPUTE_SPV} ${LVG_TEST_CUSTOM_VERT_SPV} ${LVG_TEST_CUSTOM_FRAG_SPV})
 		add_dependencies(material_texture_compute_integration_test LvgTestShaders)
-		target_compile_definitions(material_texture_compute_integration_test PRIVATE LVG_TEST_COMPUTE_SPV="${LVG_TEST_COMPUTE_SPV}")
+		target_compile_definitions(material_texture_compute_integration_test PRIVATE LVG_TEST_COMPUTE_SPV="${LVG_TEST_COMPUTE_SPV}"
+			LVG_TEST_CUSTOM_VERT_SPV="${LVG_TEST_CUSTOM_VERT_SPV}" LVG_TEST_CUSTOM_FRAG_SPV="${LVG_TEST_CUSTOM_FRAG_SPV}")
 		add_test(
 			NAME material_texture_compute_integration_test
 			COMMAND material_texture_compute_integration_test

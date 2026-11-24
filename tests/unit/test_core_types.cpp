@@ -999,6 +999,21 @@ namespace
 			lightGraphics::validateMaterialDescription(textured);
 		}
 
+		// 3.6: CustomTextured needs both shader modules but no texture; float formats have their own texel sizes.
+		{
+			lightGraphics::MaterialDescription custom;
+			custom.shaderProgram.selection = lightGraphics::ShaderSelection::CustomTextured;
+			bool rejected = false;
+			try { lightGraphics::validateMaterialDescription(custom); }
+			catch (const std::invalid_argument&) { rejected = true; }
+			require(rejected, "a CustomTextured material without shader modules should be rejected");
+			custom.shaderProgram.vertexShader = "a.vert.spv";
+			custom.shaderProgram.fragmentShader = "a.frag.spv";
+			lightGraphics::validateMaterialDescription(custom);
+			require(static_cast<int>(lightGraphics::Texture2DFormat::RGBA16_SFLOAT) > static_cast<int>(lightGraphics::Texture2DFormat::RGBA8_UNORM),
+				"the 3.6 texture formats are appended, so existing values are unchanged");
+		}
+
 		// 3.5: the texture filter defaults to the 3.4 behaviour (linear), so existing textures are unchanged.
 		require(lightGraphics::Texture2DDescription{}.filter == lightGraphics::Texture2DFilter::Linear,
 			"Texture2DDescription should default to linear filtering");

@@ -6,6 +6,24 @@ The format is based on Keep a Changelog, and the project follows semantic versio
 
 ## Unreleased
 
+### 3.6: custom textured shaders and floating-point textures
+- New `ShaderSelection::CustomTextured` (appended to the enum): application SPIR-V (`vertexShader` / `fragmentShader`, as for `Custom`)
+  together with the 3.4 texture set. `MaterialDescription::textures[i]` is `set = 1, binding = i`; unset slots read a white texel; all
+  textures are optional; `parameters` / `parameters2` are the fragment push constants after the model matrix (as for `Textured`).
+  It exists so applications can write multi-texture (for example physically based) shaders without the engine knowing about them.
+- New `Texture2DFormat::RGBA16_SFLOAT` (8 bytes per texel, linearly filterable, for HDR images and lookup tables) and
+  `Texture2DFormat::RGBA32_SFLOAT` (16 bytes per texel, create with `Texture2DFilter::Nearest`; for exact numeric data read with
+  `texelFetch`, e.g. a per-material parameter table updated with `updateTexture2D`). Float textures have a single mip level
+  (`generateMipmaps` is ignored). `createTexture2D` / `updateTexture2D` take `width * height * bytes-per-texel` bytes for the format.
+- New `VkApp::setUiInputReplayEnabled(bool)`: stop forwarding real input to the GUI so tests can drive it with `inject*()` alone.
+- New `VkApp::setCameraProjectionShift(ndc)` / `getCameraProjectionShift()` (`LVG_HAS_CAMERA_PROJECTION_SHIFT`): an off-axis (lens-shift) projection
+  for embedding a 3D view in a sub-rectangle of the window without turning the camera. Default (0, 0) changes nothing.
+- New `VkApp::swapchainIsSrgb()` (`LVG_HAS_SWAPCHAIN_SRGB_QUERY`): whether a custom fragment shader writes linear colour (sRGB swapchain) or
+  must encode sRGB itself (UNORM swapchain).
+- Defines `LVG_HAS_CUSTOM_TEXTURED` and `LVG_HAS_FLOAT_TEXTURE2D`. Additive: no existing enum value, struct layout or function
+  signature changed. Tests: `test_core_types` (validation) and the extended `material_texture_compute_integration_test` (float textures,
+  a CustomTextured material, size checks). Motivated by SoundMaterials' GPU material preview, which uses nothing else from the engine.
+
 ### 3.5: GraphicsUnavailableError
 - New `lightGraphics::GraphicsUnavailableError` (`LightVulkanGraphicsLogging.h`, macro `LVG_HAS_GRAPHICS_UNAVAILABLE_ERROR`), thrown by `VkApp::init` when the window or Vulkan cannot be started (no loader or ICD, no suitable GPU, no display). `what()` is a sentence for the end user and `technicalDetail()` keeps the underlying error. Later failures keep their original exception types. It derives from `std::runtime_error`, so existing handlers still catch it; no ABI change to existing classes. A missing `libvulkan` itself still fails at load time because the library links the loader directly.
 

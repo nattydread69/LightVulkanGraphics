@@ -110,6 +110,41 @@ int main()
 		catch (const std::invalid_argument&) { missing = true; }
 		expect(missing, "a textured material without a texture is rejected");
 
+		// 3.6: floating-point textures and a CustomTextured material (application SPIR-V + the texture set).
+		lightGraphics::Texture2DDescription hdrDescription;
+		hdrDescription.width = 2;
+		hdrDescription.height = 2;
+		hdrDescription.format = lightGraphics::Texture2DFormat::RGBA16_SFLOAT;
+		const std::uint16_t half1 = 0x3c00; // 1.0
+		std::vector<std::uint16_t> hdrPixels(2 * 2 * 4, half1);
+		const auto hdr = app.createTexture2D(hdrDescription, hdrPixels.data(), hdrPixels.size() * sizeof(std::uint16_t));
+		app.updateTexture2D(hdr, hdrPixels.data(), hdrPixels.size() * sizeof(std::uint16_t));
+		lightGraphics::Texture2DDescription tableDescription;
+		tableDescription.width = 4;
+		tableDescription.height = 1;
+		tableDescription.format = lightGraphics::Texture2DFormat::RGBA32_SFLOAT;
+		tableDescription.filter = lightGraphics::Texture2DFilter::Nearest;
+		std::vector<float> table(4 * 4, 0.5f);
+		const auto parameterTable = app.createTexture2D(tableDescription, table.data(), table.size() * sizeof(float));
+		expect(hdr.isValid() && parameterTable.isValid(), "16-bit and 32-bit float textures are created");
+		table[0] = 0.25f;
+		app.updateTexture2D(parameterTable, table.data(), table.size() * sizeof(float));
+		bool wrongSize = false;
+		try { app.updateTexture2D(hdr, hdrPixels.data(), 2 * 2 * 4); } catch (const std::invalid_argument&) { wrongSize = true; }
+		expect(wrongSize, "a float texture update with 8-bit sized data is rejected");
+		wrongSize = false;
+		try { (void)app.createTexture2D(hdrDescription, pixels.data(), 2 * 2 * 4); } catch (const std::invalid_argument&) { wrongSize = true; }
+		expect(wrongSize, "a float texture created from 8-bit sized data is rejected");
+		lightGraphics::MaterialDescription custom;
+		custom.shaderProgram.selection = lightGraphics::ShaderSelection::CustomTextured;
+		custom.shaderProgram.vertexShader = LVG_TEST_CUSTOM_VERT_SPV;
+		custom.shaderProgram.fragmentShader = LVG_TEST_CUSTOM_FRAG_SPV;
+		custom.textures[0] = hdr;
+		custom.textures[1] = parameterTable;
+		custom.parameters = {2.0f, 0.0f, 0.0f, 0.0f};
+		const auto customMaterial = app.createMaterial(custom);
+		expect(customMaterial.isValid(), "a CustomTextured material is created");
+
 		lightGraphics::MeshData quad;
 		quad.vertices = {{{-1, 0, -1}, {0, 1, 0}, {1, 1, 1, 1}, {0, 0}}, {{1, 0, -1}, {0, 1, 0}, {1, 1, 1, 1}, {1, 0}},
 			{{1, 0, 1}, {0, 1, 0}, {1, 1, 1, 1}, {1, 1}}, {{-1, 0, 1}, {0, 1, 0}, {1, 1, 1, 1}, {0, 1}}};
@@ -118,6 +153,7 @@ int main()
 		app.drawMesh(mesh, lightGraphics::Transform {}, texturedMaterial);
 		app.drawMesh(mesh, lightGraphics::Transform {}, splatMaterial);
 		app.drawMesh(mesh, lightGraphics::Transform {}, unlitMaterial);
+		app.drawMesh(mesh, lightGraphics::Transform {}, customMaterial);
 		app.finalizeScene();
 		// Frames draw both materials without a validation or device error; the window closes itself after a few.
 		int frames = 0;
@@ -134,6 +170,9 @@ int main()
 		app.destroyMaterial(texturedMaterial);
 		app.destroyMaterial(splatMaterial);
 		app.destroyMaterial(unlitMaterial);
+		app.destroyMaterial(customMaterial);
+		app.destroyTexture2D(hdr);
+		app.destroyTexture2D(parameterTable);
 		app.destroyTexture2D(pixelArt);
 		app.destroyTexture2D(weights);
 		app.destroyTexture2D(layer);

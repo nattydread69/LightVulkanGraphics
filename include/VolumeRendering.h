@@ -39,6 +39,11 @@
 // Defined from 3.5: ShaderSelection::TexturedUnlit and Texture2DDescription::filter.
 #define LVG_HAS_TEXTURED_UNLIT 1
 #define LVG_HAS_TEXTURE_FILTER 1
+// Defined from 3.6: ShaderSelection::CustomTextured and the floating-point Texture2DFormat values.
+#define LVG_HAS_CUSTOM_TEXTURED 1
+#define LVG_HAS_FLOAT_TEXTURE2D 1
+#define LVG_HAS_SWAPCHAIN_SRGB_QUERY 1
+#define LVG_HAS_CAMERA_PROJECTION_SHIFT 1
 
 namespace lightGraphics
 {
@@ -166,7 +171,13 @@ enum class ShaderSelection
 	// 3.5: like Textured but with no lighting: `MaterialDescription::textures[0]` (sampled at uv * parameters.xy) multiplied by the
 	// vertex colour and written as is, alpha included (enable `alphaBlendingEnabled` for soft edges). For sprites and other artwork
 	// that must keep its own colours. Needs textures[0].
-	TexturedUnlit
+	TexturedUnlit,
+	// 3.6: your own SPIR-V (ShaderProgramDescription::vertexShader / fragmentShader, as for Custom) with the 3.4 texture set:
+	// `MaterialDescription::textures[i]` is `layout(set = 1, binding = i) uniform sampler2D` (unset slots read a white texel) and
+	// `parameters` / `parameters2` arrive as the fragment push constants after the model matrix, exactly as for Textured. Descriptor
+	// set 0 is the camera uniform and the vertex push constant is the model matrix, as for every mesh material. All textures are
+	// optional. Use it for physically based or other multi-texture shading that the built-in shaders do not cover.
+	CustomTextured
 };
 
 struct ShaderProgramDescription
@@ -198,7 +209,14 @@ enum class Texture2DFormat
 	// 8-bit RGBA, sRGB-encoded: sampled values are linearised by the hardware (colour maps).
 	RGBA8_SRGB,
 	// 8-bit RGBA, linear (weights, masks, data).
-	RGBA8_UNORM
+	RGBA8_UNORM,
+	// 3.6: 16-bit floating-point RGBA (8 bytes per texel; HDR images, lookup tables). Linearly filterable. No mip chain is built:
+	// `generateMipmaps` is ignored. `rgba8` arguments then carry width * height * 8 bytes of IEEE half floats.
+	RGBA16_SFLOAT,
+	// 3.6: 32-bit floating-point RGBA (16 bytes per texel; exact numeric data such as a parameter table read with texelFetch).
+	// Not guaranteed to be linearly filterable, so create it with Texture2DFilter::Nearest. No mip chain; `generateMipmaps` is
+	// ignored. Data is width * height * 16 bytes of IEEE floats.
+	RGBA32_SFLOAT
 };
 
 // How a texture is sampled when magnified or minified. Nearest keeps hard texel edges (pixel art); Linear blends.

@@ -123,12 +123,13 @@ void validateDynamicMeshUpdate(
 
 void validateMaterialDescription(const MaterialDescription& description)
 {
-	if (description.shaderProgram.selection == ShaderSelection::Custom &&
+	if ((description.shaderProgram.selection == ShaderSelection::Custom ||
+		 description.shaderProgram.selection == ShaderSelection::CustomTextured) &&
 		(description.shaderProgram.vertexShader.empty() ||
 		 description.shaderProgram.fragmentShader.empty()))
 	{
 		throw std::invalid_argument(
-			"Custom material requires both vertex and fragment shader modules");
+			"Custom and CustomTextured materials require both vertex and fragment shader modules");
 	}
 	if ((description.shaderProgram.selection == ShaderSelection::Textured ||
 		 description.shaderProgram.selection == ShaderSelection::TexturedUnlit ||

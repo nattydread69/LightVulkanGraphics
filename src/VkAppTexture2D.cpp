@@ -84,12 +84,34 @@ void check(VkResult result, const char* operation)
 
 VkFormat vulkanFormat(Texture2DFormat format)
 {
-	return format == Texture2DFormat::RGBA8_SRGB ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+	switch (format)
+	{
+	case Texture2DFormat::RGBA8_SRGB: return VK_FORMAT_R8G8B8A8_SRGB;
+	case Texture2DFormat::RGBA16_SFLOAT: return VK_FORMAT_R16G16B16A16_SFLOAT;
+	case Texture2DFormat::RGBA32_SFLOAT: return VK_FORMAT_R32G32B32A32_SFLOAT;
+	default: return VK_FORMAT_R8G8B8A8_UNORM;
+	}
+}
+
+bool isFloatFormat(Texture2DFormat format)
+{
+	return format == Texture2DFormat::RGBA16_SFLOAT || format == Texture2DFormat::RGBA32_SFLOAT;
+}
+
+std::size_t texelBytes(Texture2DFormat format)
+{
+	switch (format)
+	{
+	case Texture2DFormat::RGBA16_SFLOAT: return 8;
+	case Texture2DFormat::RGBA32_SFLOAT: return 16;
+	default: return 4;
+	}
 }
 
 std::uint32_t mipCount(const Texture2DDescription& d)
 {
-	if (!d.generateMipmaps)
+	// Floating-point textures keep a single level: the CPU box filter only handles 8-bit data.
+	if (!d.generateMipmaps || isFloatFormat(d.format))
 	{
 		return 1;
 	}
@@ -220,14 +242,16 @@ Texture2DHandle VkApp::createTexture2D(const Texture2DDescription& description, 
 	{
 		throw std::invalid_argument("Texture2D size must be 1..16384 in each dimension");
 	}
-	if (rgba8 == nullptr || byteSize != static_cast<std::size_t>(description.width) * description.height * 4)
+	if (rgba8 == nullptr || byteSize != static_cast<std::size_t>(description.width) * description.height * texelBytes(description.format))
 	{
-		throw std::invalid_argument("Texture2D data must be width * height * 4 bytes");
+		throw std::invalid_argument("Texture2D data must be width * height * bytes-per-texel of its format (4, 8 or 16)");
 	}
 	const VkFormat format = vulkanFormat(description.format);
 	VkFormatProperties properties {};
 	vkGetPhysicalDeviceFormatProperties(physicalDevice_, format, &properties);
-	const VkFormatFeatureFlags required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+	// 32-bit float is only required to be sampled, not filtered; Nearest textures never need linear filtering.
+	const bool needsLinear = description.filter != Texture2DFilter::Nearest;
+	const VkFormatFeatureFlags required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | (needsLinear ? VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT : 0);
 	if ((properties.optimalTilingFeatures & required) != required)
 	{
 		throw std::runtime_error("The Vulkan device cannot linearly sample the requested Texture2D format");
@@ -328,11 +352,13 @@ void VkApp::updateTexture2D(Texture2DHandle handle, const void* rgba8, std::size
 		state = resolve(tableFor(this), handle);
 	}
 	const Texture2DDescription& d = state.description;
-	if (rgba8 == nullptr || byteSize != static_cast<std::size_t>(d.width) * d.height * 4)
+	if (rgba8 == nullptr || byteSize != static_cast<std::size_t>(d.width) * d.height * texelBytes(d.format))
 	{
-		throw std::invalid_argument("Texture2D update must supply width * height * 4 bytes");
+		throw std::invalid_argument("Texture2D update must supply width * height * bytes-per-texel of its format");
 	}
-	const auto chain = buildMipChain(d, static_cast<const std::uint8_t*>(rgba8), state.mipLevels);
+	const auto chain = isFloatFormat(d.format)
+		? std::vector<std::vector<std::uint8_t>>{std::vector<std::uint8_t>(static_cast<const std::uint8_t*>(rgba8), static_cast<const std::uint8_t*>(rgba8) + byteSize)}
+		: buildMipChain(d, static_cast<const std::uint8_t*>(rgba8), state.mipLevels);
 	std::size_t total = 0;
 	std::vector<VkBufferImageCopy> regions;
 	std::uint32_t w = d.width;

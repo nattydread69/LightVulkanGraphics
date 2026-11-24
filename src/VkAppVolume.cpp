@@ -435,7 +435,8 @@ MaterialHandle VkApp::createMaterial(const MaterialDescription& description)
 	material.description = description;
 	const bool textured = description.shaderProgram.selection == ShaderSelection::Textured ||
 		description.shaderProgram.selection == ShaderSelection::TexturedUnlit ||
-		description.shaderProgram.selection == ShaderSelection::TerrainSplat;
+		description.shaderProgram.selection == ShaderSelection::TerrainSplat ||
+		description.shaderProgram.selection == ShaderSelection::CustomTextured;
 	// Textured materials: set 1 = their textures, and a fragment push constant (parameters) after the model matrix.
 	std::array<VkPushConstantRange, 2> pushRanges {};
 	pushRanges[0].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
@@ -1462,17 +1463,15 @@ VkPipeline VkApp::createMaterialPipeline(
 		vertexName = "textured_mesh.vert.spv";
 		fragmentName = "textured_mesh_unlit.frag.spv";
 	}
-	if (description.shaderProgram.selection == ShaderSelection::Custom)
+	const bool customShaders = description.shaderProgram.selection == ShaderSelection::Custom ||
+		description.shaderProgram.selection == ShaderSelection::CustomTextured;
+	if (customShaders)
 	{
 		vertexName = description.shaderProgram.vertexShader.string();
 		fragmentName = description.shaderProgram.fragmentShader.string();
 	}
-	const std::vector<char> vertexCode = readFile(
-		description.shaderProgram.selection == ShaderSelection::Custom
-			? vertexName : findShaderPath(vertexName));
-	const std::vector<char> fragmentCode = readFile(
-		description.shaderProgram.selection == ShaderSelection::Custom
-			? fragmentName : findShaderPath(fragmentName));
+	const std::vector<char> vertexCode = readFile(customShaders ? vertexName : findShaderPath(vertexName));
+	const std::vector<char> fragmentCode = readFile(customShaders ? fragmentName : findShaderPath(fragmentName));
 	auto module = [&](const std::vector<char>& code)
 	{
 		VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};

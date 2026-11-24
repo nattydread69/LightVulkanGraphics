@@ -45,6 +45,10 @@ namespace lightGraphics::detail
 		bool mouseCameraEnabled = true;
 		Camera::Projection projection = Camera::Projection::Perspective;
 		float orthoHeight = 10.0f;
+		// False = the window's real input is not replayed into the GUI (scripted tests inject their own).
+		bool uiInputReplay = true;
+		// Off-axis projection shift in normalised device coordinates (x right, y down); see VkApp::setCameraProjectionShift.
+		glm::vec2 projectionShift{0.0f};
 		// Screen-up hint for (near) vertical views; see Camera::up().
 		glm::vec3 verticalViewUp{0.0f};
 		// Index-aligned with VkApp::_objects_ but grown lazily: entries past the end

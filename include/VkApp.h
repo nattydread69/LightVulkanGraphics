@@ -475,6 +475,16 @@ namespace lightGraphics
 		// field of view is ignored and scroll zoom changes the height instead. (3.2+)
 		void setCameraProjection(Camera::Projection projection);
 		Camera::Projection getCameraProjection() const;
+		// Shifts the projected image by (x, y) in normalised device coordinates (x to the right, y downwards; the window spans
+		// -1..1) WITHOUT turning the camera: an off-axis (lens-shift) projection, so objects keep their on-axis perspective.
+		// Use it to show a 3D view inside a sub-rectangle of the window (an embedded viewport): shift by the rectangle's centre
+		// offset and narrow the field of view to its size. Default (0, 0) is the ordinary centred projection. (3.6+)
+		// When disabled, real mouse/keyboard input is no longer forwarded to the GUI, so a test can drive it purely through
+		// ui::GuiContext::inject*() without the real cursor overwriting the injected position each frame. Default on. (3.6+)
+		void setUiInputReplayEnabled(bool enabled);
+		bool uiInputReplayEnabled() const;
+		void setCameraProjectionShift(const glm::vec2& ndcShift);
+		glm::vec2 getCameraProjectionShift() const;
 		void setCameraOrthoHeight(float height);
 		float getCameraOrthoHeight() const;
 		// Built-in mouse camera controls (right-drag look/orbit, wheel zoom/dolly). On by
@@ -702,6 +712,12 @@ namespace lightGraphics
 		glm::uvec2 getSwapchainExtent() const noexcept
 		{
 			return glm::uvec2(swapChainExtent_.width, swapChainExtent_.height);
+		}
+		// True when the swapchain is sRGB-encoded by the hardware, so a custom fragment shader must write LINEAR colour; false when
+		// it is UNORM and the shader must write the sRGB-encoded value itself. Valid after init(). (3.6+)
+		bool swapchainIsSrgb() const noexcept
+		{
+			return swapChainImageFormat_ == VK_FORMAT_B8G8R8A8_SRGB || swapChainImageFormat_ == VK_FORMAT_R8G8B8A8_SRGB;
 		}
 
 	private:

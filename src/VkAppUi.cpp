@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <string_view>
 #include "VkApp.h"
+#include "VkAppExtras.h"
 
 #ifdef LVG_WITH_UI
 
@@ -247,7 +248,7 @@ namespace lightGraphics
 
 	void VkApp::forwardInputToGui()
 	{
-		if (!uiPlatform_ || !guiContext_)
+		if (!uiPlatform_ || !guiContext_ || !detail::appExtras(this).uiInputReplay)
 		{
 			return;
 		}

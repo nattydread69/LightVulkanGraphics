@@ -1434,6 +1434,10 @@ namespace lightGraphics
 		const detail::AppExtras& cameraExtras = detail::appExtras(this);
 		ubo.view  = camera_.view(cameraExtras.verticalViewUp);
 		ubo.proj  = camera_.projection(aspect, cameraExtras.projection, cameraExtras.orthoHeight);
+		// Off-axis shift (see setCameraProjectionShift): the third column multiplies view-space z, so after the divide by w = -z
+		// it moves the image by a constant amount in NDC.
+		ubo.proj[2][0] -= cameraExtras.projectionShift.x;
+		ubo.proj[2][1] -= cameraExtras.projectionShift.y;
 
 		// Persistently mapped write
 		void* dst = uniformBuffersMapped_[imageIndex];
@@ -2440,6 +2444,15 @@ namespace lightGraphics
 
 		setCameraLookAt(leveledEye, target, upDir);
 	}
+
+	void VkApp::setUiInputReplayEnabled(bool enabled) { detail::appExtras(this).uiInputReplay = enabled; }
+	bool VkApp::uiInputReplayEnabled() const { return detail::appExtras(this).uiInputReplay; }
+
+	void VkApp::setCameraProjectionShift(const glm::vec2& ndcShift)
+	{
+		detail::appExtras(this).projectionShift = glm::clamp(ndcShift, glm::vec2(-4.0f), glm::vec2(4.0f));
+	}
+	glm::vec2 VkApp::getCameraProjectionShift() const { return detail::appExtras(this).projectionShift; }
 
 	void VkApp::setCameraFov(float fovDeg) { camera_.fov = glm::clamp(fovDeg, 20.0f, 90.0f); }
 	void VkApp::setCameraPlanes(float zNear, float zFar) { camera_.zNear = zNear; camera_.zFar = zFar; }
@@ -3535,10 +3548,12 @@ namespace lightGraphics
 			const float aspect = swapChainExtent_.height > 0
 				? swapChainExtent_.width / static_cast<float>(swapChainExtent_.height)
 				: 1.0f;
+			glm::mat4 cullProjection = camera_.projection(aspect, detail::appExtras(this).projection, detail::appExtras(this).orthoHeight);
+			cullProjection[2][0] -= detail::appExtras(this).projectionShift.x;
+			cullProjection[2][1] -= detail::appExtras(this).projectionShift.y;
 			const lightGraphics::ViewFrustum frustum =
 				lightGraphics::ViewFrustum::fromViewProj(
-					camera_.projection(aspect, detail::appExtras(this).projection, detail::appExtras(this).orthoHeight)
-					* camera_.view(detail::appExtras(this).verticalViewUp));
+					cullProjection * camera_.view(detail::appExtras(this).verticalViewUp));
 			const detail::AppExtras& objectExtras = detail::appExtras(this);
 			lastFrustumCulledCount_ = 0;
 			lastFrustumVisibleCount_ = 0;
