@@ -951,13 +951,25 @@ if (BUILD_TESTING)
 		LVG_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
 	)
 
+	# A machine with no usable Vulkan driver must get GraphicsUnavailableError with a message for the user.
+	# Needs no GPU (it hides the driver from the loader), and no display either.
+	add_executable(graphics_unavailable_test
+		tests/graphics_unavailable_test.cpp
+	)
+	lvg_configure_build_tree_example(graphics_unavailable_test)
+
 	if (TARGET LightVulkanGraphicsExamples)
 		add_dependencies(LightVulkanGraphicsExamples
 			light_vulkan_graphics_unit_tests
 			worker_skinning_sanity
 			rigged_animation_parallel
+			graphics_unavailable_test
 		)
 	endif()
+	add_test(
+		NAME graphics_unavailable_test
+		COMMAND graphics_unavailable_test
+	)
 	add_test(
 		NAME rigged_animation_parallel
 		COMMAND rigged_animation_parallel
