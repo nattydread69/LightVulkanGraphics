@@ -227,6 +227,36 @@ namespace {
 		std::cout << "✓ testPanelDraggedTowardTopEdgeStopsWithTitleBarOnScreen\n";
 	}
 
+	void testLongTooltipWrapsAndStaysOnScreen() {
+		lvgui::GuiContext ctx(testCreateInfo(), lvgui::PlatformHooks{});
+		// Bottom-right corner of the 800x600 fixture, so the box has to flip and/or clamp.
+		auto* panel = ctx.createPanel("Panel", { 500.0f, 400.0f, 300.0f, 200.0f });
+		auto* button = panel->add<lvgui::Button>("Help");
+		const std::string sentence = "This explains what the control does, in more words than fit on one line. ";
+		button->setTooltip(sentence + sentence + sentence + "\nA second paragraph.");
+		step(ctx);
+		const lvgui::Rect bb = button->bounds();
+		ctx.injectMousePos({ bb.x + bb.w - 2.0f, bb.y + bb.h * 0.5f });
+		stepDt(ctx, 0.01f);
+		stepDt(ctx, ctx.theme().tooltipDelay * 1.5f);
+		assert(ctx.isTooltipVisible());
+
+		const lvgui::Rect box = ctx.tooltipBounds();
+		const float lineHeight = ctx.font().lineHeight(ctx.theme().fontSize);
+		assert(box.w <= ctx.theme().tooltipMaxWidth + 12.0f + 0.5f);   // text width + padding
+		assert(box.h >= lineHeight * 4.0f);                            // wrapped, plus the '\n' paragraph
+		assert(box.x >= 0.0f && box.y >= 0.0f);
+		assert(box.x + box.w <= 800.0f + 0.5f && box.y + box.h <= 600.0f + 0.5f);
+
+		// No tooltip: empty bounds.
+		ctx.injectMousePos({ 5.0f, 5.0f });
+		stepDt(ctx, 0.016f);
+		assert(!ctx.isTooltipVisible());
+		assert(ctx.tooltipBounds().w == 0.0f);
+
+		std::cout << "✓ testLongTooltipWrapsAndStaysOnScreen\n";
+	}
+
 	void testTooltipTimerResetsWhenHoveredIdChanges() {
 		lvgui::GuiContext ctx(testCreateInfo(), lvgui::PlatformHooks{});
 		auto* panel = ctx.createPanel("Panel", { 0.0f, 0.0f, 300.0f, 200.0f });
@@ -508,6 +538,7 @@ int main() {
 	testAnchoredPanelHoldsCornerOffsetAcrossDisplaySizeChange();
 	testPanelDraggedTowardTopEdgeStopsWithTitleBarOnScreen();
 	testTooltipTimerResetsWhenHoveredIdChanges();
+	testLongTooltipWrapsAndStaysOnScreen();
 	testCollapseButtonTogglesAndShrinksThePanelToItsTitleBar();
 	testClickingCollapseArrowDoesNotAlsoDragThePanel();
 	testCloseButtonHidesThePanelAndFiresOnCloseOnce();

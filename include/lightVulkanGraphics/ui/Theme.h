@@ -78,6 +78,7 @@ struct Theme {
 	float colorStripWidth     = 16.0f;   // ColorEdit popup: hue strip width, alpha strip height
 	float labelWidthRatio     = 0.42f;
 	float tooltipDelay        = 0.6f;    // seconds
+	float tooltipMaxWidth     = 360.0f;  // tooltip text wraps at this width; 0 = one line per '\n'
 
 	static Theme dark();
 	static Theme light();

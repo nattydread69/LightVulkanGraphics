@@ -197,7 +197,10 @@ accessibility tree.
 
 Any widget with a non-empty tooltip shows it after `theme.tooltipDelay` seconds of
 uninterrupted hover. Drawn into `overlayList`: a `windowBg` rounded rect with a border,
-positioned below-right of the cursor, flipped if it would leave the framebuffer.
+positioned below-right of the cursor, flipped if it would leave the framebuffer, then clamped
+so it always starts on screen. The text wraps at `theme.tooltipMaxWidth` (360 logical pixels by
+default; never wider than the framebuffer) and `'\n'` starts a new line, so a tooltip can be a
+sentence or two of help. `GuiContext::tooltipBounds()` gives the box.
 
 Reset the hover timer whenever `hoveredId` changes. Track it in `GuiContext`, not in the
 widget, so only one tooltip can ever be pending.

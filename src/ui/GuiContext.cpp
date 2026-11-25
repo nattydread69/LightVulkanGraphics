@@ -19,6 +19,7 @@
 #include <lightVulkanGraphics/ui/GuiContext.h>
 #include <lightVulkanGraphics/ui/widgets/TextBox.h>
 #include "UiPlatformGlfw.h"
+#include "TextWrap.h"
 
 #include <algorithm>
 #include <cassert>
@@ -1045,28 +1046,63 @@ bool GuiContext::isTooltipVisible() const {
 	return tooltipWidgetIfVisible() != nullptr;
 }
 
-void GuiContext::drawTooltip(const Widget& w) {
+Rect GuiContext::tooltipBounds() const {
+	const Widget* w = tooltipWidgetIfVisible();
+	if (!w) {
+		return {};
+	}
+	std::vector<std::string_view> lines;
+	return layoutTooltip(*w, lines);
+}
+
+Rect GuiContext::layoutTooltip(const Widget& w, std::vector<std::string_view>& lines) const {
 	const Vec2 mouse = input().mousePos;
 	const Vec2 pad{ 6.0f, 4.0f };
 	const Vec2 cursorOffset{ 16.0f, 16.0f };   // below-right of the cursor
 
-	Vec2 textSize = m_font.measureText(w.tooltip(), m_theme.fontSize);
-	Vec2 size = textSize + pad * 2.0f;
+	// docs/gui/06-layout-and-theme.md, "Tooltips": wrapped at theme.tooltipMaxWidth, and
+	// never wider than the framebuffer allows.
+	float wrapWidth = m_theme.tooltipMaxWidth;
+	if (m_lastDisplaySize.x > 0.0f) {
+		const float available = m_lastDisplaySize.x - pad.x * 2.0f;
+		if (wrapWidth <= 0.0f || wrapWidth > available) {
+			wrapWidth = std::max(available, 1.0f);
+		}
+	}
+	lines = wrapText(m_font, w.tooltip(), m_theme.fontSize, wrapWidth);
+	float textWidth = 0.0f;
+	for (std::string_view line : lines) {
+		textWidth = std::max(textWidth, m_font.measureText(line, m_theme.fontSize).x);
+	}
+	const float lineHeight = m_font.lineHeight(m_theme.fontSize);
+	Vec2 size{ textWidth + pad.x * 2.0f, lineHeight * static_cast<float>(lines.size()) + pad.y * 2.0f };
 	Vec2 pos = mouse + cursorOffset;
 
-	// docs/gui/06-layout-and-theme.md, "Tooltips": "flipped if it would leave the
-	// framebuffer." Flips independently per axis, to the OTHER side of the cursor.
+	// "flipped if it would leave the framebuffer": independently per axis, to the OTHER
+	// side of the cursor; then clamped, so a box too big for either side still starts on screen.
 	if (pos.x + size.x > m_lastDisplaySize.x) {
 		pos.x = mouse.x - cursorOffset.x - size.x;
 	}
 	if (pos.y + size.y > m_lastDisplaySize.y) {
 		pos.y = mouse.y - cursorOffset.y - size.y;
 	}
+	pos.x = std::max(0.0f, std::min(pos.x, m_lastDisplaySize.x - size.x));
+	pos.y = std::max(0.0f, std::min(pos.y, m_lastDisplaySize.y - size.y));
+	return { pos.x, pos.y, size.x, size.y };
+}
 
-	Rect box{ pos.x, pos.y, size.x, size.y };
+void GuiContext::drawTooltip(const Widget& w) {
+	const Vec2 pad{ 6.0f, 4.0f };
+	std::vector<std::string_view> lines;
+	const Rect box = layoutTooltip(w, lines);
 	m_overlayList.addRectFilled(box, m_theme.windowBg, m_theme.rounding);
 	m_overlayList.addRect(box, m_theme.border, 1.0f, m_theme.rounding);
-	m_overlayList.addText(m_font, m_theme.fontSize, { box.x + pad.x, box.y + pad.y }, m_theme.text, w.tooltip());
+	const float lineHeight = m_font.lineHeight(m_theme.fontSize);
+	float y = box.y + pad.y;
+	for (std::string_view line : lines) {
+		m_overlayList.addText(m_font, m_theme.fontSize, { box.x + pad.x, y }, m_theme.text, line);
+		y += lineHeight;
+	}
 }
 
 void GuiContext::postToMainThread(std::function<void()> fn) {

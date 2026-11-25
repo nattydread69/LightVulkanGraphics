@@ -259,6 +259,10 @@ public:
 	// lands in the overlay draw list, so this is the test-facing hook
 	// (tests/ui/test_panel.cpp) for "the timer reset" without parsing DrawList output.
 	bool isTooltipVisible() const;
+	// Where this frame's tooltip box is (or would be) drawn, in logical pixels; an empty
+	// rect when none is visible. Long text wraps at theme().tooltipMaxWidth and '\n'
+	// starts a new line, so a tooltip can explain a control in a sentence or two.
+	Rect tooltipBounds() const;
 
 	// ---- platform pass-through ----
 	// docs/gui/07-public-api.md's GuiContext table (written before any widget needed the
@@ -369,6 +373,8 @@ private:
 	// endFrame() (which draws it) and isTooltipVisible() (which just answers the question).
 	Widget* tooltipWidgetIfVisible() const;
 	void drawTooltip(const Widget&);
+	// The wrapped lines and box shared by drawTooltip() and tooltipBounds().
+	Rect layoutTooltip(const Widget&, std::vector<std::string_view>& lines) const;
 
 	Theme    m_theme;
 	Font     m_font;
