@@ -6,6 +6,11 @@ The format is based on Keep a Changelog, and the project follows semantic versio
 
 ## Unreleased
 
+### Fixed: skinned FBX rigs with Assimp 5.3
+- The FBX skin-offset workaround for Assimp 5.4.x (which computes bone offsets from the wrong mesh-node transform) also ran on
+  Assimp 5.3.x, whose offsets are already correct, so a rig under a transformed node (Worker.fbx's x100 `CharacterArmature`) rendered
+  about 100 times too large and distorted. It now runs on 5.4.x only. `worker_skinning_sanity` passes with 5.3, 5.4.3 and 6.x.
+
 ### 3.6: custom textured shaders and floating-point textures
 - New `ShaderSelection::CustomTextured` (appended to the enum): application SPIR-V (`vertexShader` / `fragmentShader`, as for `Custom`)
   together with the 3.4 texture set. `MaterialDescription::textures[i]` is `set = 1, binding = i`; unset slots read a white texel; all

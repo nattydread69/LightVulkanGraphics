@@ -160,7 +160,7 @@ namespace lightGraphics
             }
         }
 
-        // Assimp < 6.0 computes every skinned FBX mesh's bone offset matrices from the
+        // Assimp 5.4.x computes every skinned FBX mesh's bone offset matrices from the
         // wrong "absolute transform" of the mesh's node. FBXConverter::ConvertNodes
         // seeds it with only the immediate parent aiNode's *local* transform and never
         // folds in the node's own pivot chain, whereas Assimp >= 6.0 (fixed upstream in
@@ -182,13 +182,18 @@ namespace lightGraphics
         // local transform of the parent of the node's pivot chain (the converter names
         // chain nodes "..._$AssimpFbx$_<Component>"; the real model node is last). For
         // this asset the corrected 5.4.3 offsets match 6.0.4's for every bone.
+        //
+        // Only 5.4.x: 5.3.x still passed the accumulated transform down (the parameter
+        // 6.0 restored), so its offsets are already right -- for Worker.fbx 5.3.0/5.3.1
+        // give exactly 6.0's -- and "correcting" them applies the armature's x100 scale
+        // and rotation twice (the character rendered ~100x too large and distorted).
         // Must run before correctImplausibleFileScale(), which rescales node
         // translations and offsets assuming Assimp's raw, unmodified values.
         constexpr const char* kAssimpFbxChainMarker = "_$AssimpFbx$_";
 
         void correctLegacyAssimpFbxSkinOffsets(aiScene* scene, bool isFbxSource)
         {
-            if (!scene || !scene->mRootNode || !isFbxSource || aiGetVersionMajor() >= 6)
+            if (!scene || !scene->mRootNode || !isFbxSource || aiGetVersionMajor() != 5 || aiGetVersionMinor() < 4)
             {
                 return;
             }
