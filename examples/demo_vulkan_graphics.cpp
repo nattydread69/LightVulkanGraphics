@@ -17,6 +17,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "GraphicsModel.h"
+#include "DemoVulkanGraphicsOptions.h"
 #include "RiggedObject.h"
 #include "lightVulkanGraphics.h"
 #include "pObject.h"
@@ -438,13 +439,17 @@ class DemoApp
 {
 public:
 	DemoApp(int argc, char* argv[])
-	    : app_("demoVulkanGraphics")
+	    : app_("demoVulkanGraphics", lightGraphics::detail::demoGraphicsCreateInfo(argc, argv))
 	{
 		for (int i = 1; i < argc; ++i)
 		{
 			const std::string arg = argv[i];
 			const bool hasValue = i + 1 < argc;
-			if (arg == "demo" || arg == "Demo" || arg == "DEMO")
+			if (arg == "--diagnostics")
+			{
+				continue; // Logging was enabled before renderer construction.
+			}
+			else if (arg == "demo" || arg == "Demo" || arg == "DEMO")
 			{
 				currentModel_ = ModelType::Demo;
 			}
@@ -468,13 +473,18 @@ public:
 			{
 				capturePath_ = argv[++i];
 			}
+			else if (arg == "--capture-count" && hasValue)
+			{
+				captureCount_ = std::max(1, std::atoi(argv[++i]));
+			}
 			else
 			{
 				lightGraphics::consoleInfoStream()
 				    << "Unknown argument: " << arg
 				    << ". Usage: demoVulkanGraphics [demo] [--workers N]"
+				       " [--diagnostics]"
 				       " [--bench SECONDS] [--warmup SECONDS] [--freeze POSE_SECONDS]"
-				       " [--capture OUT.png]" << std::endl;
+				       " [--capture OUT.png [--capture-count N]]" << std::endl;
 			}
 		}
 
@@ -692,26 +702,68 @@ private:
 	// --capture: saves the 30th frame (late enough for every frame in flight to
 	// have been rebuilt) as a PNG and closes the window. With --freeze the
 	// picture is deterministic, so two runs can be compared pixel for pixel.
+	// --capture-count N reads back N consecutive frames from the 30th on and prints
+	// each one's mean colour and a checksum (with --freeze they should all be the
+	// same), then a summary. It saves the first frame as OUT-1.png and the first ten
+	// that differ from it as OUT-<frame>.png, so a flickering frame can be looked at.
+	// Reading a frame back waits for the GPU to finish it, so frames do not overlap
+	// while capturing.
 	void captureFrameIfRequested()
 	{
-		if (capturePath_.empty() || captureRequested_ || ++captureFrameCounter_ < 30)
+		if (capturePath_.empty() || capturesRequested_ >= captureCount_ || ++captureFrameCounter_ < 30)
 		{
 			return;
 		}
-		captureRequested_ = true;
-		app_.requestFrameCapture([this](const lightGraphics::CapturedFrame& frame)
+		const int index = ++capturesRequested_;
+		app_.requestFrameCapture([this, index](const lightGraphics::CapturedFrame& frame)
 		{
-			std::string error;
-			if (!frame.ok || !lightGraphics::VkApp::writePng(capturePath_, frame, &error))
+			if (!frame.ok)
 			{
-				std::cout << "CAPTURE failed: " << (frame.ok ? error : frame.error) << std::endl;
+				std::cout << "CAPTURE " << index << " failed: " << frame.error << std::endl;
 			}
 			else
 			{
-				std::cout << "CAPTURE wrote " << capturePath_ << " (" << frame.width << "x"
-				          << frame.height << ")" << std::endl;
+				double sum[3] = {0.0, 0.0, 0.0};
+				std::uint64_t hash = 1469598103934665603ull;
+				for (std::size_t i = 0; i < frame.rgba.size(); ++i)
+				{
+					if (i % 4 < 3)
+					{
+						sum[i % 4] += frame.rgba[i];
+					}
+					hash = (hash ^ frame.rgba[i]) * 1099511628211ull;
+				}
+				if (index == 1)
+				{
+					firstCaptureHash_ = hash;
+				}
+				const bool differs = hash != firstCaptureHash_;
+				std::string saved;
+				if (index == 1 || (differs && differingCaptures_ < 10))
+				{
+					std::string path = capturePath_;
+					if (captureCount_ > 1)
+					{
+						const std::size_t dot = path.find_last_of('.');
+						const std::string suffix = "-" + std::to_string(index);
+						path = (dot == std::string::npos) ? path + suffix : path.substr(0, dot) + suffix + path.substr(dot);
+					}
+					std::string error;
+					saved = lightGraphics::VkApp::writePng(path, frame, &error) ? " saved " + path : " (save failed: " + error + ")";
+				}
+				differingCaptures_ += differs ? 1 : 0;
+				const double pixels = std::max<double>(1.0, static_cast<double>(frame.width) * frame.height);
+				std::cout << "CAPTURE " << index << " (" << frame.width << "x" << frame.height << ") mean RGB "
+				          << std::fixed << std::setprecision(1) << sum[0] / pixels << " " << sum[1] / pixels << " "
+				          << sum[2] / pixels << " checksum " << std::hex << hash << std::dec
+				          << (differs ? " DIFFERS" : "") << saved << std::endl;
 			}
-			glfwSetWindowShouldClose(window_, GLFW_TRUE);
+			if (++capturesDelivered_ >= captureCount_)
+			{
+				std::cout << "CAPTURE summary: " << differingCaptures_ << " of " << captureCount_
+				          << " frames differ from the first" << std::endl;
+				glfwSetWindowShouldClose(window_, GLFW_TRUE);
+			}
 		});
 	}
 
@@ -747,7 +799,11 @@ private:
 	float freezeSeconds_ = -1.0f;
 	std::string capturePath_;
 	int captureFrameCounter_ = 0;
-	bool captureRequested_ = false;
+	int captureCount_ = 1;
+	int capturesRequested_ = 0;
+	int capturesDelivered_ = 0;
+	int differingCaptures_ = 0;
+	std::uint64_t firstCaptureHash_ = 0;
 	double benchSeconds_ = 0.0;
 	double warmupSeconds_ = 3.0;
 	bool benchStarted_ = false;

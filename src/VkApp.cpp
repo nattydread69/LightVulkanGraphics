@@ -17,6 +17,9 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "VkApp.h"
+#include "VkAppValidation.h"
+#include "VkAppQueueSelection.h"
+#include "VkAppFrameSync.h"
 #include "VkAppFramePacing.h"
 #include "VkAppCapture.h"
 #include "VkAppExtras.h"
@@ -157,17 +160,17 @@ namespace lightGraphics
 			return layers;
 		}
 
-		std::vector<VkExtensionProperties> enumerateInstanceExtensions()
+		std::vector<VkExtensionProperties> enumerateInstanceExtensions(const char* layerName = nullptr)
 		{
 			uint32_t count = 0;
-			checkVkResult(vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr),
+			checkVkResult(vkEnumerateInstanceExtensionProperties(layerName, &count, nullptr),
 			              "vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr)",
 			              __FILE__,
 			              __LINE__);
 			std::vector<VkExtensionProperties> extensions(count);
 			if (count > 0)
 			{
-				checkVkResult(vkEnumerateInstanceExtensionProperties(nullptr, &count, extensions.data()),
+				checkVkResult(vkEnumerateInstanceExtensionProperties(layerName, &count, extensions.data()),
 				              "vkEnumerateInstanceExtensionProperties(nullptr, &count, extensions.data())",
 				              __FILE__,
 				              __LINE__);
@@ -1311,11 +1314,41 @@ namespace lightGraphics
 
 		result = vkQueuePresentKHR(presentQueue_, &presentInfo);
 		finishFrameCapture(frameFence);
+		detail::waitForSerializedFrame(detail::appExtras(this).serializeFrames, device_, frameFence);
 
-		// Handle window changes
-		if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR || framebufferResized_.load())
+		// Handle window changes. VK_SUBOPTIMAL_KHR still presented the frame; it only
+		// says a new swapchain might suit the surface better. Some drivers report it on
+		// every present at an unchanged size, and rebuilding on each one (device idle,
+		// every swapchain resource destroyed and recreated) makes the whole window
+		// flicker (seen with Intel graphics on Windows). So a suboptimal present rebuilds
+		// only when the window's size changed; out-of-date and resize events still rebuild.
+		const bool resized = framebufferResized_.exchange(false);
+		const char* rebuildReason = nullptr;
+		if (result == VK_ERROR_OUT_OF_DATE_KHR)
 		{
-			framebufferResized_.store(false);
+			rebuildReason = "out of date";
+		}
+		else if (resized)
+		{
+			rebuildReason = "window resized";
+		}
+		else if (result == VK_SUBOPTIMAL_KHR)
+		{
+			const VkExtent2D extent = currentSurfaceExtent();
+			if (extent.width != swapChainExtent_.width || extent.height != swapChainExtent_.height)
+			{
+				rebuildReason = "suboptimal, window size changed";
+			}
+			else if (!suboptimalNoted_)
+			{
+				suboptimalNoted_ = true;
+				consoleInfoStream() << "[LightVulkanGraphics] the driver reports the swapchain as suboptimal at an unchanged"
+				                       " window size; keeping it" << std::endl;
+			}
+		}
+		if (rebuildReason != nullptr)
+		{
+			noteSwapchainRebuild(rebuildReason);
 			recreateSwapChain();
 		}
 
@@ -1705,16 +1738,21 @@ namespace lightGraphics
 			}
 		}
 
-		const bool hasDebugUtils = hasInstanceExtension(availableExtensions, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-#if defined(VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME) && \
-    defined(VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT) && \
-    defined(VK_VALIDATION_FEATURE_ENABLE_BEST_PRACTICES_EXT)
-		const bool hasValidationFeatures =
-		    hasInstanceExtension(availableExtensions, VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);
-#else
-		const bool hasValidationFeatures = false;
+		// Layer-provided extensions are not necessarily returned by the global query.
+		const auto layerExtensions = validationEnabled_
+		    ? enumerateInstanceExtensions(kValidationLayers[0]) : std::vector<VkExtensionProperties>{};
+		const bool hasDebugUtils = hasInstanceExtension(availableExtensions, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) ||
+		                          hasInstanceExtension(layerExtensions, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+		bool hasValidationFeatures = false;
+#if defined(VK_EXT_validation_features)
+		hasValidationFeatures = validationEnabled_ &&
+		    (hasInstanceExtension(availableExtensions, VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME) ||
+		     hasInstanceExtension(layerExtensions, VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME));
+		if (hasValidationFeatures)
+		{
+			appendUniqueExtension(exts, VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);
+		}
 #endif
-		(void)hasValidationFeatures;
 
 		if (validationEnabled_ && !hasDebugUtils)
 		{
@@ -1735,23 +1773,7 @@ namespace lightGraphics
 			populateDebugMessengerCreateInfo(debugCreateInfo);
 		}
 
-#if defined(VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME) && \
-    defined(VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT) && \
-    defined(VK_VALIDATION_FEATURE_ENABLE_BEST_PRACTICES_EXT)
-		VkValidationFeatureEnableEXT enabledValidationFeatures[] = {
-			VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT,
-			VK_VALIDATION_FEATURE_ENABLE_BEST_PRACTICES_EXT
-		};
-		VkValidationFeaturesEXT validationFeatures{VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT};
-		if (validationEnabled_ && hasValidationFeatures)
-		{
-			appendUniqueExtension(exts, VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);
-			validationFeatures.enabledValidationFeatureCount =
-			    static_cast<uint32_t>(std::size(enabledValidationFeatures));
-			validationFeatures.pEnabledValidationFeatures = enabledValidationFeatures;
-			validationFeatures.pNext = (hasDebugUtils ? &debugCreateInfo : nullptr);
-		}
-#endif
+		detail::ValidationFeatures validationFeatures;
 
 		VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
 		ii.pApplicationInfo = &ai;
@@ -1761,15 +1783,7 @@ namespace lightGraphics
 		{
 			ii.enabledLayerCount = static_cast<uint32_t>(kValidationLayers.size());
 			ii.ppEnabledLayerNames = kValidationLayers.data();
-#if defined(VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME) && \
-    defined(VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT) && \
-    defined(VK_VALIDATION_FEATURE_ENABLE_BEST_PRACTICES_EXT)
-			ii.pNext = hasValidationFeatures
-			         ? static_cast<const void*>(&validationFeatures)
-			         : (hasDebugUtils ? static_cast<const void*>(&debugCreateInfo) : nullptr);
-#else
-			ii.pNext = hasDebugUtils ? static_cast<const void*>(&debugCreateInfo) : nullptr;
-#endif
+			ii.pNext = validationFeatures.chain(hasValidationFeatures, hasDebugUtils ? &debugCreateInfo : nullptr);
 		}
 
 		VK_CHECK(vkCreateInstance(&ii, nullptr, &inst));
@@ -1829,15 +1843,24 @@ namespace lightGraphics
 
 			std::vector<VkQueueFamilyProperties> qfp(qCount);
 			vkGetPhysicalDeviceQueueFamilyProperties(pd, &qCount, qfp.data());
-			std::optional<uint32_t> g, p;
+			std::vector<detail::QueueFamilySupport> families(qCount);
 			for (uint32_t i = 0; i < qCount; ++i)
 			{
-				if (qfp[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) g = i;
 				VkBool32 present=VK_FALSE;
-				vkGetPhysicalDeviceSurfaceSupportKHR(pd, i, surface_, &present);
-				if (present) p = i;
+				VK_CHECK(vkGetPhysicalDeviceSurfaceSupportKHR(pd, i, surface_, &present));
+				families[i] = {qfp[i].queueFlags, qfp[i].queueCount, present == VK_TRUE};
+				if (debugOutput)
+				{
+					std::ostringstream message;
+					message << "[GPU] Queue family " << i << " on " << support.properties.deviceName
+					        << ": flags=0x" << std::hex << qfp[i].queueFlags << std::dec
+					        << ", queues=" << qfp[i].queueCount
+					        << ", present=" << (present == VK_TRUE ? "yes" : "no");
+					logMessage(LogLevel::Debug, message.str());
+				}
 			}
-			if (!g || !p)
+			const auto queues = detail::selectQueueFamilies(families);
+			if (!queues)
 			{
 				logCandidate("Rejected GPU", "missing graphics or present queue");
 				return std::nullopt;
@@ -1861,8 +1884,8 @@ namespace lightGraphics
 				return std::nullopt;
 			}
 
-			support.graphicsFamily = *g;
-			support.presentFamily = *p;
+			support.graphicsFamily = queues->graphicsFamily;
+			support.presentFamily = queues->presentFamily;
 			vkGetPhysicalDeviceFeatures(pd, &support.features);
 
 			support.score = physicalDeviceTypeScore(support.properties.deviceType);

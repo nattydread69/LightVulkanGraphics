@@ -833,6 +833,7 @@ if (LVG_BUILD_EXAMPLES)
 
 	add_executable(demoVulkanGraphics examples/demo_vulkan_graphics.cpp)
 	lvg_configure_build_tree_example(demoVulkanGraphics)
+	target_include_directories(demoVulkanGraphics PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include/internal")
 	target_link_libraries(demoVulkanGraphics PRIVATE ${GLFW_LIB_TARGET})
 
 	add_executable(rotation_glyph_example examples/rotation_glyph_example.cpp)
@@ -865,7 +866,8 @@ if (LVG_BUILD_EXAMPLES)
 		# see the same LightVulkanGraphicsUI-linking rationale on gui_demo just above.
 		add_executable(perf_overlay_demo examples/perf_overlay_demo.cpp)
 		lvg_configure_build_tree_example(perf_overlay_demo)
-		target_link_libraries(perf_overlay_demo PRIVATE LightVulkanGraphics::UI)
+		# It includes GLFW itself, so it links GLFW (the system headers hide this on Linux).
+		target_link_libraries(perf_overlay_demo PRIVATE LightVulkanGraphics::UI ${GLFW_LIB_TARGET})
 
 		# 2D math-function plotter: a PlotView that resamples the curve over whatever the
 		# user zooms or pans to, plus a small self-contained expression parser -- see the
@@ -927,6 +929,55 @@ if (LVG_BUILD_VOLUME_EXAMPLES)
 endif()
 
 if (BUILD_TESTING)
+	add_executable(queue_selection_test tests/queue_selection.cpp)
+	target_include_directories(queue_selection_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include/internal")
+	target_compile_features(queue_selection_test PRIVATE cxx_std_20)
+	target_link_libraries(queue_selection_test PRIVATE Vulkan::Vulkan)
+	lvg_apply_project_options(queue_selection_test)
+	add_test(NAME queue_selection_test COMMAND queue_selection_test)
+	if (TARGET LightVulkanGraphicsExamples)
+		add_dependencies(LightVulkanGraphicsExamples queue_selection_test)
+	endif()
+
+	add_executable(demo_graphics_options_test tests/demo_graphics_options.cpp)
+	lvg_configure_build_tree_example(demo_graphics_options_test)
+	target_include_directories(demo_graphics_options_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include/internal")
+	add_test(NAME demo_graphics_options_test COMMAND demo_graphics_options_test)
+	if (TARGET LightVulkanGraphicsExamples)
+		add_dependencies(LightVulkanGraphicsExamples demo_graphics_options_test)
+	endif()
+
+	add_executable(shadow_sync_test tests/shadow_sync.cpp)
+	target_include_directories(shadow_sync_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include/internal")
+	target_compile_features(shadow_sync_test PRIVATE cxx_std_17)
+	target_link_libraries(shadow_sync_test PRIVATE Vulkan::Vulkan)
+	lvg_apply_project_options(shadow_sync_test)
+	add_test(NAME shadow_sync_test COMMAND shadow_sync_test)
+	if (TARGET LightVulkanGraphicsExamples)
+		add_dependencies(LightVulkanGraphicsExamples shadow_sync_test)
+	endif()
+
+	add_executable(frame_sync_test tests/frame_sync.cpp)
+	target_include_directories(frame_sync_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include/internal")
+	target_compile_features(frame_sync_test PRIVATE cxx_std_17)
+	target_link_libraries(frame_sync_test PRIVATE Vulkan::Vulkan)
+	lvg_apply_project_options(frame_sync_test)
+	add_test(NAME frame_sync_test COMMAND frame_sync_test)
+	if (TARGET LightVulkanGraphicsExamples)
+		add_dependencies(LightVulkanGraphicsExamples frame_sync_test)
+	endif()
+
+	# No display or GPU needed: verify the validation feature chain and create a
+	# real instance through the Khronos layer when the SDK layer is installed.
+	add_executable(validation_setup_test tests/validation_setup.cpp)
+	target_include_directories(validation_setup_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include/internal")
+	target_compile_features(validation_setup_test PRIVATE cxx_std_17)
+	target_link_libraries(validation_setup_test PRIVATE Vulkan::Vulkan)
+	add_test(NAME validation_setup_test COMMAND validation_setup_test)
+	if (TARGET LightVulkanGraphicsExamples)
+		add_dependencies(LightVulkanGraphicsExamples validation_setup_test)
+	endif()
+
 	add_executable(light_vulkan_graphics_unit_tests
 		tests/unit/test_core_types.cpp
 	)

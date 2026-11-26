@@ -18,7 +18,11 @@
 
 #include "VkApp.h"
 #include "VkAppFramePacing.h"
+#include "VkAppFrameSync.h"
+#include "VkAppShadowSync.h"
+#include "VkAppExtras.h"
 #include "VkAppCapture.h"
+#include "LightVulkanGraphicsLogging.h"
 
 #ifdef LVG_WITH_UI
 #include "ui/UiRenderer.h"
@@ -297,6 +301,40 @@ namespace lightGraphics
 		descriptorSets_.clear();
 	}
 
+	VkExtent2D VkApp::currentSurfaceExtent()
+	{
+		VkSurfaceCapabilitiesKHR caps{};
+		vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice_, surface_, &caps);
+		if (caps.currentExtent.width != UINT32_MAX)
+		{
+			return caps.currentExtent;
+		}
+		// The surface leaves the size to the application (Wayland): match the window's
+		// current framebuffer in pixels, so HiDPI displays render at native resolution
+		// and resizes are followed. The construction size is only a fallback for a
+		// window that reports no framebuffer yet.
+		int framebufferWidth = 0;
+		int framebufferHeight = 0;
+		if (window_ != nullptr)
+		{
+			glfwGetFramebufferSize(window_, &framebufferWidth, &framebufferHeight);
+		}
+		const uint32_t width = framebufferWidth > 0 ? static_cast<uint32_t>(framebufferWidth) : static_cast<uint32_t>(width_);
+		const uint32_t height = framebufferHeight > 0 ? static_cast<uint32_t>(framebufferHeight) : static_cast<uint32_t>(height_);
+		return VkExtent2D{std::clamp(width, caps.minImageExtent.width, caps.maxImageExtent.width),
+		                  std::clamp(height, caps.minImageExtent.height, caps.maxImageExtent.height)};
+	}
+
+	void VkApp::noteSwapchainRebuild(const char* reason)
+	{
+		++swapchainRebuilds_;
+		if (swapchainRebuilds_ <= 5 || swapchainRebuilds_ % 100 == 0)
+		{
+			consoleInfoStream() << "[LightVulkanGraphics] swapchain rebuild " << swapchainRebuilds_ << " (" << reason
+			                    << ")" << std::endl;
+		}
+	}
+
 	void VkApp::createSurface()
 	{
 		VK_CHECK(glfwCreateWindowSurface(inst, window_, nullptr, &surface_));
@@ -304,6 +342,14 @@ namespace lightGraphics
 
 	void VkApp::createSwapChain()
 	{
+		const auto serializeSetting = getEnvironmentVariable("LVG_SERIALIZE_FRAMES");
+		const bool serializeFrames = serializeSetting && detail::serializeFramesRequested(*serializeSetting);
+		detail::appExtras(this).serializeFrames = serializeFrames;
+		if (serializeFrames)
+		{
+			consoleInfoStream() << "[LightVulkanGraphics] LVG_SERIALIZE_FRAMES: waiting for rendering after each present (diagnostic)"
+			                    << std::endl;
+		}
 		VkSurfaceCapabilitiesKHR caps{};
 		vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice_, surface_, &caps);
 		uint32_t fmtCount=0; vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice_, surface_, &fmtCount, nullptr);
@@ -319,27 +365,7 @@ namespace lightGraphics
 			}
 		}
 		swapChainImageFormat_ = chosen.format;
-		if (caps.currentExtent.width != UINT32_MAX)
-		{
-			swapChainExtent_ = caps.currentExtent;
-		}
-		else
-		{
-			// The surface leaves the size to the application (Wayland): match the
-			// window's current framebuffer in pixels, so HiDPI displays render at native
-			// resolution and resizes are followed. The construction size is only a
-			// fallback for a window that reports no framebuffer yet.
-			int framebufferWidth = 0;
-			int framebufferHeight = 0;
-			if (window_ != nullptr)
-			{
-				glfwGetFramebufferSize(window_, &framebufferWidth, &framebufferHeight);
-			}
-			const uint32_t width = framebufferWidth > 0 ? static_cast<uint32_t>(framebufferWidth) : static_cast<uint32_t>(width_);
-			const uint32_t height = framebufferHeight > 0 ? static_cast<uint32_t>(framebufferHeight) : static_cast<uint32_t>(height_);
-			swapChainExtent_.width = std::clamp(width, caps.minImageExtent.width, caps.maxImageExtent.width);
-			swapChainExtent_.height = std::clamp(height, caps.minImageExtent.height, caps.maxImageExtent.height);
-		}
+		swapChainExtent_ = currentSurfaceExtent();
 		// MAILBOX where the surface has it: unlike FIFO (vsync) it does not
 		// block while the window is hidden (VkAppFramePacing.h), and
 		// mainLoop() paces the frames. LVG_PRESENT_MODE=fifo keeps FIFO;
@@ -382,6 +408,16 @@ namespace lightGraphics
 			detail::frameIntervalSeconds = 1.0 / static_cast<double>(refresh);
 		}
 		uint32_t desiredImageCount = std::max(presentMode == VK_PRESENT_MODE_MAILBOX_KHR ? 3u : 2u, caps.minImageCount);
+		// LVG_SWAPCHAIN_IMAGES=N asks for N images instead (diagnosing presentation
+		// problems on a particular driver); still clamped to what the surface allows.
+		if (auto const imagesAsked = getEnvironmentVariable("LVG_SWAPCHAIN_IMAGES"))
+		{
+			const int asked = std::atoi(imagesAsked->c_str());
+			if (asked > 0)
+			{
+				desiredImageCount = std::max(static_cast<uint32_t>(asked), caps.minImageCount);
+			}
+		}
 		if (caps.maxImageCount > 0)
 		{
 			desiredImageCount = std::min(desiredImageCount, caps.maxImageCount);
@@ -424,15 +460,19 @@ namespace lightGraphics
 		swapChainImages_.resize(nImgs);
 		vkGetSwapchainImagesKHR(device_, swapChain_, &nImgs, swapChainImages_.data());
 
+		std::ostringstream message;
+		message << "Swapchain: format=" << swapChainImageFormat_
+		        << ", colorSpace=" << chosen.colorSpace
+		        << ", presentMode=" << presentMode
+		        << ", images=" << nImgs << " (surface allows " << caps.minImageCount << "-" << caps.maxImageCount << ")"
+		        << ", extent=" << swapChainExtent_.width << 'x' << swapChainExtent_.height
+		        << ", formats offered=" << fmts.size();
 		if (debugOutput)
 		{
-			std::ostringstream message;
-			message << "Swapchain: format=" << swapChainImageFormat_
-			        << ", colorSpace=" << chosen.colorSpace
-			        << ", images=" << nImgs
-			        << ", extent=" << swapChainExtent_.width << 'x' << swapChainExtent_.height;
 			logMessage(LogLevel::Debug, message.str());
 		}
+		// Also with LVG_CONSOLE_OUTPUT=1, for diagnosing presentation on a user's machine.
+		consoleInfoStream() << "[LightVulkanGraphics] " << message.str() << std::endl;
 	}
 
 	void VkApp::createImageViews()
@@ -544,22 +584,7 @@ namespace lightGraphics
 		sub.colorAttachmentCount = 0;
 		sub.pDepthStencilAttachment = &depthRef;
 
-		std::array<VkSubpassDependency, 2> dependencies{};
-		dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
-		dependencies[0].dstSubpass = 0;
-		dependencies[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-		dependencies[0].dstStageMask = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-		dependencies[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
-		dependencies[0].dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-		dependencies[0].dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
-
-		dependencies[1].srcSubpass = 0;
-		dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
-		dependencies[1].srcStageMask = VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-		dependencies[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-		dependencies[1].srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-		dependencies[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-		dependencies[1].dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
+		const auto dependencies = detail::shadowDependencies();
 
 		VkRenderPassCreateInfo rpci{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
 		rpci.attachmentCount = 1;

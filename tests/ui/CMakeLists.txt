@@ -346,34 +346,6 @@ target_compile_definitions(lvgui_menubar_tests PRIVATE
 
 add_test(NAME lvgui_menubar_tests COMMAND lvgui_menubar_tests)
 
-# These tests live in their own directory scope, so the top-level CMakeLists' pass over
-# DIRECTORY PROPERTY TESTS does not reach them; apply the same suppression wiring here.
-if (LVG_ENABLE_SANITIZERS)
-	get_property(_lvgui_tests DIRECTORY PROPERTY TESTS)
-	if (_lvgui_tests)
-		set_tests_properties(${_lvgui_tests} PROPERTIES
-			ENVIRONMENT
-				"ASAN_OPTIONS=suppressions=${PROJECT_SOURCE_DIR}/sanitizers.supp:detect_leaks=0"
-		)
-	endif()
-endif()
-
-
-# Keep assert() live in every suite here, whatever the build type. These tests check
-# with assert(), and NDEBUG -- which RelWithDebInfo and Release both define -- compiles
-# those checks out entirely: the binaries still run, and still report success, without
-# evaluating a single one. That is not hypothetical. A genuinely failing assertion in
-# test_savefiledialog.cpp sailed through CI's own sanitizer job (RelWithDebInfo) and was
-# caught only by the one job that happens to configure with no build type at all.
-get_property(lvgui_test_targets DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" PROPERTY BUILDSYSTEM_TARGETS)
-foreach(lvgui_test_target IN LISTS lvgui_test_targets)
-	if (MSVC)
-		target_compile_options(${lvgui_test_target} PRIVATE /UNDEBUG)
-	else()
-		target_compile_options(${lvgui_test_target} PRIVATE -UNDEBUG)
-	endif()
-endforeach()
-
 # Text selection (Label/LogView/ListBox/TextBox, Ctrl+C, middle-click paste) -- headless.
 add_executable(lvgui_textselect_tests
 	test_textselect.cpp
@@ -398,15 +370,18 @@ target_compile_features(lvgui_x11primary_tests PRIVATE cxx_std_17)
 add_test(NAME lvgui_x11primary_tests COMMAND lvgui_x11primary_tests)
 
 # Wayland PRIMARY selection against a live compositor -- skips itself without a Wayland session.
-add_executable(lvgui_waylandprimary_tests
-	test_waylandprimary.cpp
-	${PROJECT_SOURCE_DIR}/src/ui/WaylandPrimary.cpp
-)
-target_include_directories(lvgui_waylandprimary_tests PRIVATE ${PROJECT_SOURCE_DIR}/include/internal/ui)
-target_link_libraries(lvgui_waylandprimary_tests PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
-target_compile_features(lvgui_waylandprimary_tests PRIVATE cxx_std_17)
+# Linux only: it loads libwayland-client with dlopen (<dlfcn.h>).
+if (UNIX AND NOT APPLE)
+	add_executable(lvgui_waylandprimary_tests
+		test_waylandprimary.cpp
+		${PROJECT_SOURCE_DIR}/src/ui/WaylandPrimary.cpp
+	)
+	target_include_directories(lvgui_waylandprimary_tests PRIVATE ${PROJECT_SOURCE_DIR}/include/internal/ui)
+	target_link_libraries(lvgui_waylandprimary_tests PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
+	target_compile_features(lvgui_waylandprimary_tests PRIVATE cxx_std_17)
 
-add_test(NAME lvgui_waylandprimary_tests COMMAND lvgui_waylandprimary_tests)
+	add_test(NAME lvgui_waylandprimary_tests COMMAND lvgui_waylandprimary_tests)
+endif()
 
 # Newlines in Label text and wrapText(): hard line breaks, sizing, selection copy.
 add_executable(lvgui_label_multiline_tests
@@ -434,3 +409,31 @@ if (TARGET LightVulkanGraphicsExamples)
 		add_dependencies(LightVulkanGraphicsExamples ${_lvgui_test_targets})
 	endif()
 endif()
+
+# These tests live in their own directory scope, so the top-level CMakeLists' pass over
+# DIRECTORY PROPERTY TESTS does not reach them; apply the same suppression wiring here.
+if (LVG_ENABLE_SANITIZERS)
+	get_property(_lvgui_tests DIRECTORY PROPERTY TESTS)
+	if (_lvgui_tests)
+		set_tests_properties(${_lvgui_tests} PROPERTIES
+			ENVIRONMENT
+				"ASAN_OPTIONS=suppressions=${PROJECT_SOURCE_DIR}/sanitizers.supp:detect_leaks=0"
+		)
+	endif()
+endif()
+
+
+# Keep assert() live in every suite here, whatever the build type. These tests check
+# with assert(), and NDEBUG -- which RelWithDebInfo and Release both define -- compiles
+# those checks out entirely: the binaries still run, and still report success, without
+# evaluating a single one. That is not hypothetical. A genuinely failing assertion in
+# test_savefiledialog.cpp sailed through CI's own sanitizer job (RelWithDebInfo) and was
+# caught only by the one job that happens to configure with no build type at all.
+get_property(lvgui_test_targets DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" PROPERTY BUILDSYSTEM_TARGETS)
+foreach(lvgui_test_target IN LISTS lvgui_test_targets)
+	if (MSVC)
+		target_compile_options(${lvgui_test_target} PRIVATE /UNDEBUG)
+	else()
+		target_compile_options(${lvgui_test_target} PRIVATE -UNDEBUG)
+	endif()
+endforeach()

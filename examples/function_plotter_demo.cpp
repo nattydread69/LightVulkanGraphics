@@ -338,14 +338,14 @@ private:
 			{
 				auto n = std::make_unique<Node>();
 				n->kind = Node::Kind::Number;
-				n->number = M_PI;
+				n->number = 3.14159265358979323846; // pi (M_PI is not standard: MSVC lacks it)
 				return n;
 			}
 			if (t.text == "e")
 			{
 				auto n = std::make_unique<Node>();
 				n->kind = Node::Kind::Number;
-				n->number = M_E;
+				n->number = 2.71828182845904523536; // e (M_E is not standard either)
 				return n;
 			}
 			throw ExprError("unknown identifier '" + t.text + "' (did you mean a function call, e.g. '" + t.text + "(x)'?)");

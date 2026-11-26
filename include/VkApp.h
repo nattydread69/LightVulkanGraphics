@@ -737,6 +737,10 @@ namespace lightGraphics
 		int width_;
 		int height_;
 		std::atomic<bool> framebufferResized_{false};
+		// drawFrame() has logged that presents report VK_SUBOPTIMAL_KHR at an unchanged
+		// window size (it keeps the swapchain; logged once).
+		bool suboptimalNoted_ = false;
+		std::uint64_t swapchainRebuilds_ = 0;
 
 		// Geometry counts
 		uint32_t indexCount = 0;
@@ -1469,6 +1473,11 @@ namespace lightGraphics
 
 		// Rebuild swapchain
 		void recreateSwapChain();
+		// The size the swapchain would have if it were created now, in pixels.
+		VkExtent2D currentSurfaceExtent();
+		// Logs (LVG_CONSOLE_OUTPUT) why the swapchain is rebuilt: the first few, then
+		// every 100th, so a rebuild on every frame shows in the log without flooding it.
+		void noteSwapchainRebuild(const char* reason);
 
 		// Per-frame
 		void updateCameraFromKeyboard(float dtSeconds);

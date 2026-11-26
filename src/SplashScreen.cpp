@@ -108,7 +108,9 @@ namespace lightGraphics
 		VkCommandPool pool = VK_NULL_HANDLE;
 		VkCommandBuffer cmd = VK_NULL_HANDLE;
 		VkSemaphore imageAvailable = VK_NULL_HANDLE;
-		VkSemaphore renderDone = VK_NULL_HANDLE;
+		// One per swapchain image: a present may still wait on an image's semaphore until
+		// that image is acquired again, so one shared semaphore could be signalled while in use.
+		std::vector<VkSemaphore> renderDone;
 		VkFence fence = VK_NULL_HANDLE;
 		VkBuffer staging = VK_NULL_HANDLE;
 		VkDeviceMemory stagingMemory = VK_NULL_HANDLE;
@@ -125,7 +127,7 @@ namespace lightGraphics
 				if (staging != VK_NULL_HANDLE) vkDestroyBuffer(device, staging, nullptr);
 				if (stagingMemory != VK_NULL_HANDLE) vkFreeMemory(device, stagingMemory, nullptr);
 				if (fence != VK_NULL_HANDLE) vkDestroyFence(device, fence, nullptr);
-				if (renderDone != VK_NULL_HANDLE) vkDestroySemaphore(device, renderDone, nullptr);
+				for (VkSemaphore semaphore : renderDone) vkDestroySemaphore(device, semaphore, nullptr);
 				if (imageAvailable != VK_NULL_HANDLE) vkDestroySemaphore(device, imageAvailable, nullptr);
 				if (pool != VK_NULL_HANDLE) vkDestroyCommandPool(device, pool, nullptr);
 				if (swapchain != VK_NULL_HANDLE) vkDestroySwapchainKHR(device, swapchain, nullptr);
@@ -138,7 +140,7 @@ namespace lightGraphics
 			}
 			if (window) glfwDestroyWindow(window);
 			staging = VK_NULL_HANDLE; stagingMemory = VK_NULL_HANDLE; fence = VK_NULL_HANDLE;
-			renderDone = VK_NULL_HANDLE; imageAvailable = VK_NULL_HANDLE; pool = VK_NULL_HANDLE;
+			renderDone.clear(); imageAvailable = VK_NULL_HANDLE; pool = VK_NULL_HANDLE;
 			swapchain = VK_NULL_HANDLE; device = VK_NULL_HANDLE; surface = VK_NULL_HANDLE;
 			instance = VK_NULL_HANDLE; window = nullptr;
 			open = false;
@@ -381,8 +383,16 @@ namespace lightGraphics
 			VkFenceCreateInfo fi{};
 			fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
 			fi.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+			for (std::size_t i = 0; i < images.size(); ++i)
+			{
+				VkSemaphore semaphore = VK_NULL_HANDLE;
+				if (vkCreateSemaphore(device, &semi, nullptr, &semaphore) != VK_SUCCESS)
+				{
+					return false;
+				}
+				renderDone.push_back(semaphore);
+			}
 			return vkCreateSemaphore(device, &semi, nullptr, &imageAvailable) == VK_SUCCESS
-			    && vkCreateSemaphore(device, &semi, nullptr, &renderDone) == VK_SUCCESS
 			    && vkCreateFence(device, &fi, nullptr, &fence) == VK_SUCCESS;
 		}
 
@@ -455,7 +465,7 @@ namespace lightGraphics
 			vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX);
 			std::uint32_t index = 0;
 			VkResult r = vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, imageAvailable, VK_NULL_HANDLE, &index);
-			if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)
+			if ((r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) || index >= renderDone.size())
 			{
 				return false;
 			}
@@ -475,7 +485,10 @@ namespace lightGraphics
 			barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 			barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 			barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-			vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+			// Source stage TRANSFER: the submit waits for the acquired image at TRANSFER, and the
+			// layout transition must chain on that wait (TOP_OF_PIPE would run it before the
+			// presentation engine has finished reading the image).
+			vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
 			                     0, nullptr, 0, nullptr, 1, &barrier);
 
 			VkBufferImageCopy region{};
@@ -500,7 +513,7 @@ namespace lightGraphics
 			si.commandBufferCount = 1;
 			si.pCommandBuffers = &cmd;
 			si.signalSemaphoreCount = 1;
-			si.pSignalSemaphores = &renderDone;
+			si.pSignalSemaphores = &renderDone[index];
 			if (vkQueueSubmit(queue, 1, &si, fence) != VK_SUCCESS)
 			{
 				return false;
@@ -508,7 +521,7 @@ namespace lightGraphics
 			VkPresentInfoKHR pi{};
 			pi.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
 			pi.waitSemaphoreCount = 1;
-			pi.pWaitSemaphores = &renderDone;
+			pi.pWaitSemaphores = &renderDone[index];
 			pi.swapchainCount = 1;
 			pi.pSwapchains = &swapchain;
 			pi.pImageIndices = &index;

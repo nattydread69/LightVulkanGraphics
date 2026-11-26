@@ -6,6 +6,35 @@ The format is based on Keep a Changelog, and the project follows semantic versio
 
 ## Unreleased
 
+### Queue-family selection
+- Prefer a queue family that supports both graphics and presentation instead of allowing a later present-only family to replace it. Devices that require separate families retain the existing concurrent-sharing fallback. Debug diagnostics now list each family's capabilities and presentation support. Added headless coverage for combined and separate queue selection. This avoids an unnecessary split where possible; resolution of the reported Windows flicker remains unverified.
+
+### Fixed: shadow-map synchronization scope
+- Shadow-map dependencies now order the whole image instead of only matching framebuffer pixels (`BY_REGION`). Scene fragments sample projected shadow texels at different coordinates and layers, so pixel-local dependencies do not cover those reads or reuse of the shadow map. The outgoing dependency also covers both early and late depth tests. Added a headless regression test for the sampling and reuse scopes. This corrects synchronization independently of whether it resolves any particular driver's visible artifacts.
+
+### Fixed: synchronization validation was not enabled by debug builds
+- Guard validation features on the Vulkan extension macro, rather than enum values (which the preprocessor never considered defined). Query the enabled Khronos layer for its extensions as well as the loader, so its synchronization and best-practices checks are requested when available. Release builds keep validation off; logging still follows the existing callback/debug-output settings.
+- Added a headless regression test that checks the feature chain and creates a real validation-enabled Vulkan instance when the SDK layer is installed.
+
+### Presentation diagnostics
+- `demoVulkanGraphics --diagnostics` enables console and debug logging before renderer initialization, including the selected GPU and the actual CPU/GPU skinning path (with fallback reasons). It preserves the scene and normal frame overlap; validation still follows the build type. Without the flag, logging defaults are unchanged. `LVG_CONSOLE_OUTPUT` retains its existing override behaviour.
+- `LVG_SERIALIZE_FRAMES=1` (or `on`) waits for each rendered frame after presenting, without capturing it. This is a diagnostic for timing-sensitive flicker that disappears during capture; it can reduce throughput. Unset, `0`, and other values keep normal frame overlap. With `LVG_CONSOLE_OUTPUT=1`, swapchain creation logs when the diagnostic is active. Presentation mode and image count are unchanged.
+- With `LVG_CONSOLE_OUTPUT=1` each swapchain creation prints its format, colour space, present mode, image count (and the
+  range the surface allows) and extent. `LVG_SWAPCHAIN_IMAGES=N` asks for N swapchain images, within the surface's limits.
+- `demoVulkanGraphics --capture OUT.png --capture-count N` reads back N consecutive frames, prints each one's mean colour and
+  checksum, and saves the first and any that differ from it.
+
+### Fixed: swapchain rebuilt on every frame when presents report VK_SUBOPTIMAL_KHR
+- `drawFrame()` rebuilt the whole swapchain (device idle, every swapchain resource destroyed and recreated) on every
+  `VK_SUBOPTIMAL_KHR` from `vkQueuePresentKHR`. A driver that reports it on every present at an unchanged window size
+  makes that every frame, and the whole window flickers (seen with Intel graphics on Windows). A suboptimal present now
+  rebuilds only when the window's size has changed; out-of-date and resize rebuilds are unchanged. With
+  `LVG_CONSOLE_OUTPUT=1` each rebuild and its reason is logged (the first five, then every 100th), and a suboptimal
+  present that was kept is logged once.
+- Splash screen: one render-finished semaphore per swapchain image (one shared semaphore could be signalled while a
+  present still waited on it), and the first layout transition now chains on the image-acquired wait. Both were
+  validation errors.
+
 ### Fixed: skinned FBX rigs with Assimp 5.3
 - The FBX skin-offset workaround for Assimp 5.4.x (which computes bone offsets from the wrong mesh-node transform) also ran on
   Assimp 5.3.x, whose offsets are already correct, so a rig under a transformed node (Worker.fbx's x100 `CharacterArmature`) rendered

@@ -42,6 +42,9 @@ namespace lightGraphics::detail
 	// table itself is mutex-protected because several applications may exist.
 	struct AppExtras
 	{
+		// LVG_SERIALIZE_FRAMES=1/on: wait after each present for rendering to
+		// finish, to diagnose timing-sensitive flicker. Off by default.
+		bool serializeFrames = false;
 		bool mouseCameraEnabled = true;
 		Camera::Projection projection = Camera::Projection::Perspective;
 		float orthoHeight = 10.0f;
