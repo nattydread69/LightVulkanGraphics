@@ -23,6 +23,7 @@
 // as it is (the same approach as VkAppFramePacing.h). One entry per live VkApp.
 
 #include "VkApp.h"
+#include "VkAppPresentProbe.h"
 
 #include <functional>
 #include <vector>
@@ -34,6 +35,11 @@ namespace lightGraphics::detail
 		std::vector<std::function<void(const CapturedFrame&)>> pending;
 		// The current swapchain was created with VK_IMAGE_USAGE_TRANSFER_SRC_BIT.
 		bool swapchainReadable = false;
+		// Diagnostic buffers are reused only after the corresponding frame fence.
+		// Destroyed with the swapchain, after device idle, including on resize.
+		PresentProbe presentProbe = PresentProbe::Off;
+		VkExtent2D probeExtent{};
+		std::vector<detail::Buffer> probeBuffers;
 		// The frame being drawn now: prepareFrameCapture() moves `pending` here and makes
 		// the readback buffer, recordFrameCapture() records the copy into the frame's own
 		// command buffer, finishFrameCapture() delivers it once that frame has completed.

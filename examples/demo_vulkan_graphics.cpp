@@ -38,6 +38,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace
@@ -477,6 +478,10 @@ public:
 			{
 				captureCount_ = std::max(1, std::atoi(argv[++i]));
 			}
+			else if (arg == "--frame-delay-ms" && hasValue)
+			{
+				frameDelay_ = lightGraphics::detail::demoFrameDelay(argv[++i]);
+			}
 			else
 			{
 				lightGraphics::consoleInfoStream()
@@ -484,10 +489,15 @@ public:
 				    << ". Usage: demoVulkanGraphics [demo] [--workers N]"
 				       " [--diagnostics]"
 				       " [--bench SECONDS] [--warmup SECONDS] [--freeze POSE_SECONDS]"
-				       " [--capture OUT.png [--capture-count N]]" << std::endl;
+				       " [--capture OUT.png [--capture-count N]] [--frame-delay-ms 0..1000]" << std::endl;
 			}
 		}
 
+		if (frameDelay_.count() > 0)
+		{
+			lightGraphics::consoleInfoStream() << "Demo frame delay: " << frameDelay_.count()
+				<< " ms per frame, no capture or extra GPU wait (diagnostic)" << std::endl;
+		}
 		loadCurrentModel();
 
 		app_.setCameraLookAt(kDemoCameraPosition, kDemoCameraTarget,
@@ -505,6 +515,8 @@ public:
 		showModelMenu();
 
 		app_.setUpdateCallback([this](float /*deltaTime*/) {
+			// Isolate capture's CPU slowdown from its GPU copies and fence wait.
+			if (frameDelay_.count() > 0) std::this_thread::sleep_for(frameDelay_);
 			primeInstanceBuffersIfNeeded();
 			handleKeyboardInput();
 
@@ -798,6 +810,7 @@ private:
 	int workerCount_ = 1;
 	float freezeSeconds_ = -1.0f;
 	std::string capturePath_;
+	std::chrono::milliseconds frameDelay_{0};
 	int captureFrameCounter_ = 0;
 	int captureCount_ = 1;
 	int capturesRequested_ = 0;

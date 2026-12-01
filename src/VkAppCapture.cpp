@@ -80,6 +80,18 @@ void VkApp::prepareFrameCapture(uint32_t imageIndex)
 	detail::CaptureState& state = detail::captureState(this);
 	if (state.pending.empty())
 	{
+		state.recorded = false;
+		if (state.presentProbe != detail::PresentProbe::Off)
+		{
+			// drawFrame() has waited for this slot's fence before calling us.
+			auto& buffer = state.probeBuffers.at(currentFrame_);
+			if (buffer.buffer == VK_NULL_HANDLE)
+			{
+				const VkDeviceSize bytes = static_cast<VkDeviceSize>(state.probeExtent.width) * state.probeExtent.height * 4;
+				createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+					VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, buffer);
+			}
+		}
 		return;
 	}
 	std::vector<std::function<void(const CapturedFrame&)>> callbacks;
@@ -142,51 +154,16 @@ void VkApp::prepareFrameCapture(uint32_t imageIndex)
 void VkApp::recordFrameCapture(VkCommandBuffer cmd, uint32_t imageIndex)
 {
 	detail::CaptureState& state = detail::captureState(this);
-	if (state.active.empty() || state.recorded || imageIndex != state.imageIndex ||
-		state.readback.buffer == VK_NULL_HANDLE || imageIndex >= swapChainImages_.size())
+	const bool hostReadback = !state.active.empty();
+	if ((!hostReadback && state.presentProbe == detail::PresentProbe::Off) || state.recorded ||
+		(hostReadback && imageIndex != state.imageIndex) || imageIndex >= swapChainImages_.size())
 	{
 		return;
 	}
-	const VkImage image = swapChainImages_[imageIndex];
-
-	// After the render pass the image is in PRESENT_SRC, its colour writes made available to
-	// the transfer stage by the pass's 0 -> EXTERNAL dependency, which this chains on.
-	VkImageMemoryBarrier toSrc{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
-	toSrc.srcAccessMask = 0;
-	toSrc.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-	toSrc.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-	toSrc.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-	toSrc.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	toSrc.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	toSrc.image = image;
-	toSrc.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
-		0, nullptr, 0, nullptr, 1, &toSrc);
-
-	VkBufferImageCopy region{};
-	region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
-	region.imageExtent = { state.width, state.height, 1 };
-	vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, state.readback.buffer, 1, &region);
-
-	// Back to PRESENT_SRC for presentation, which waits on the frame's render-finished
-	// semaphore (its signal covers every command in this command buffer).
-	VkImageMemoryBarrier toPresent = toSrc;
-	toPresent.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-	toPresent.dstAccessMask = 0;
-	toPresent.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-	toPresent.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0,
-		0, nullptr, 0, nullptr, 1, &toPresent);
-
-	VkBufferMemoryBarrier toHost{ VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER };
-	toHost.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-	toHost.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-	toHost.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	toHost.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	toHost.buffer = state.readback.buffer;
-	toHost.size = VK_WHOLE_SIZE;
-	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0,
-		0, nullptr, 1, &toHost, 0, nullptr);
+	const VkBuffer buffer = hostReadback ? state.readback.buffer : state.probeBuffers.at(currentFrame_).buffer;
+	if (buffer == VK_NULL_HANDLE) return;
+	const VkExtent2D extent = hostReadback ? VkExtent2D{state.width, state.height} : state.probeExtent;
+	detail::recordPresentedImageCopy(cmd, swapChainImages_[imageIndex], buffer, extent, hostReadback);
 	state.recorded = true;
 }
 

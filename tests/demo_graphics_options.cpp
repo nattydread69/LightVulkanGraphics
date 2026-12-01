@@ -38,7 +38,7 @@ int main()
 
 		const char* repeated[] = {"demoVulkanGraphics", "--diagnostics", "--freeze", "1", "--diagnostics"};
 		require(demoGraphicsCreateInfo(5, repeated).enableDebugOutput, "diagnostics must accept repeated flags");
-		for (const char* option : {"--workers", "--bench", "--warmup", "--freeze", "--capture", "--capture-count"})
+		for (const char* option : {"--workers", "--bench", "--warmup", "--freeze", "--capture", "--capture-count", "--frame-delay-ms"})
 		{
 			const char* value[] = {"demoVulkanGraphics", option, "--diagnostics"};
 			require(!demoGraphicsCreateInfo(3, value).enableDebugOutput, "an option value must not enable diagnostics");
@@ -46,6 +46,17 @@ int main()
 		const char* executable[] = {"--diagnostics"};
 		require(!demoGraphicsCreateInfo(1, executable).enableDebugOutput, "executable name must not be parsed as an option");
 		require(!demoGraphicsCreateInfo(0, nullptr).enableDebugOutput, "empty arguments must preserve defaults");
+
+		using lightGraphics::detail::demoFrameDelay;
+		require(demoFrameDelay("0").count() == 0 && demoFrameDelay("100").count() == 100 &&
+		        demoFrameDelay("1000").count() == 1000, "delay must preserve zero and accepted millisecond values");
+		for (const char* invalid : {"", "-1", "1001", "100ms", "0.5", "99999999999999999999", "--diagnostics"})
+		{
+			bool threw = false;
+			try { (void)demoFrameDelay(invalid); }
+			catch (const std::invalid_argument&) { threw = true; }
+			require(threw, "malformed or excessive delays must be rejected");
+		}
 		std::cout << "Demo diagnostic option tests passed\n";
 		return 0;
 	}

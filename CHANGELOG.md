@@ -6,6 +6,19 @@ The format is based on Keep a Changelog, and the project follows semantic versio
 
 ## Unreleased
 
+### Fixed: part-drawn frames on Intel graphics under Windows (three swapchain images)
+- Swapchains now ask for three images in every present mode (as vkcube and the Khronos samples do). FIFO and
+  IMMEDIATE asked for the surface minimum, two, so every frame cleared and redrew the image that had been on screen
+  until the previous present. On an Intel laptop under Windows (driver 32.0.101.8724, FIFO, windowed) a phone video of
+  `demoVulkanGraphics` showed frames with only the clear colour and frames with the scene but no screen text (the last
+  thing drawn), more often with heavier GPU work (the animated Worker). vkcube, with three images, did not flicker there.
+  With three images, the image being redrawn left the screen a whole present earlier. This explains the earlier
+  findings: FIFO made no difference, waiting for each frame after presenting (`LVG_SERIALIZE_FRAMES`) did not help,
+  and capture did, because its readback delays the start of the next frame. Not yet confirmed on the laptop.
+- `LVG_SWAPCHAIN_IMAGES=N` still overrides the count (`2` restores the old behaviour); invalid values are now ignored
+  instead of being read with `atoi`. Costs one more swapchain-sized image (8 MB at 2000x1000). New test:
+  `swapchain_images_test`.
+
 ### Queue-family selection
 - Prefer a queue family that supports both graphics and presentation instead of allowing a later present-only family to replace it. Devices that require separate families retain the existing concurrent-sharing fallback. Debug diagnostics now list each family's capabilities and presentation support. Added headless coverage for combined and separate queue selection. This avoids an unnecessary split where possible; resolution of the reported Windows flicker remains unverified.
 
@@ -17,6 +30,8 @@ The format is based on Keep a Changelog, and the project follows semantic versio
 - Added a headless regression test that checks the feature chain and creates a real validation-enabled Vulkan instance when the SDK layer is installed.
 
 ### Presentation diagnostics
+- `LVG_PRESENT_PROBE=pixel` or `frame` copies one pixel or the full swapchain image on the GPU before presenting, with the same image transitions as frame capture. It uses a buffer per frame in flight, reused after that frame's fence, and adds no CPU readback, image files or extra fence wait. Buffers are released after device idle on resize/shutdown. This opt-in comparison helps investigate flicker suppressed by capture; it is not a confirmed fix. Requires a readable RGBA8/BGRA8 swapchain and logs when active. Unset or other values leave rendering unchanged.
+- `demoVulkanGraphics --frame-delay-ms N` adds a CPU delay of 0–1000 ms per frame, with no capture or extra GPU wait, to test the effect of slower frame pacing separately. The default is zero.
 - `demoVulkanGraphics --diagnostics` enables console and debug logging before renderer initialization, including the selected GPU and the actual CPU/GPU skinning path (with fallback reasons). It preserves the scene and normal frame overlap; validation still follows the build type. Without the flag, logging defaults are unchanged. `LVG_CONSOLE_OUTPUT` retains its existing override behaviour.
 - `LVG_SERIALIZE_FRAMES=1` (or `on`) waits for each rendered frame after presenting, without capturing it. This is a diagnostic for timing-sensitive flicker that disappears during capture; it can reduce throughput. Unset, `0`, and other values keep normal frame overlap. With `LVG_CONSOLE_OUTPUT=1`, swapchain creation logs when the diagnostic is active. Presentation mode and image count are unchanged.
 - With `LVG_CONSOLE_OUTPUT=1` each swapchain creation prints its format, colour space, present mode, image count (and the

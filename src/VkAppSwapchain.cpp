@@ -22,6 +22,7 @@
 #include "VkAppShadowSync.h"
 #include "VkAppExtras.h"
 #include "VkAppCapture.h"
+#include "VkAppSwapchainImages.h"
 #include "LightVulkanGraphicsLogging.h"
 
 #ifdef LVG_WITH_UI
@@ -137,6 +138,13 @@ namespace lightGraphics
 
 	void VkApp::cleanupSwapChain()
 	{
+		// Both callers wait for device idle before releasing per-frame probe copies.
+		auto& capture = detail::captureState(this);
+		for (auto& buffer : capture.probeBuffers) destroyBuffer(device_, buffer);
+		capture.probeBuffers.clear();
+		capture.presentProbe = detail::PresentProbe::Off;
+		capture.probeExtent = {};
+
 		// Depth
 		if (depthImageView_ != VK_NULL_HANDLE)
 		{
@@ -407,21 +415,18 @@ namespace lightGraphics
 			}
 			detail::frameIntervalSeconds = 1.0 / static_cast<double>(refresh);
 		}
-		uint32_t desiredImageCount = std::max(presentMode == VK_PRESENT_MODE_MAILBOX_KHR ? 3u : 2u, caps.minImageCount);
+		// Three images in every present mode, not the surface's minimum of two: with two,
+		// each frame redraws the image that was on screen until the previous present, and
+		// Intel's Windows driver showed it part-drawn (see VkAppSwapchainImages.h).
 		// LVG_SWAPCHAIN_IMAGES=N asks for N images instead (diagnosing presentation
 		// problems on a particular driver); still clamped to what the surface allows.
+		uint32_t imagesRequested = 0;
 		if (auto const imagesAsked = getEnvironmentVariable("LVG_SWAPCHAIN_IMAGES"))
 		{
-			const int asked = std::atoi(imagesAsked->c_str());
-			if (asked > 0)
-			{
-				desiredImageCount = std::max(static_cast<uint32_t>(asked), caps.minImageCount);
-			}
+			imagesRequested = detail::swapchainImagesRequested(*imagesAsked);
 		}
-		if (caps.maxImageCount > 0)
-		{
-			desiredImageCount = std::min(desiredImageCount, caps.maxImageCount);
-		}
+		const uint32_t desiredImageCount =
+			detail::chooseSwapchainImageCount(caps.minImageCount, caps.maxImageCount, imagesRequested);
 
 		VkSwapchainCreateInfoKHR sci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
 		sci.surface = surface_;
@@ -439,7 +444,22 @@ namespace lightGraphics
 			usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 		}
 		sci.imageUsage = usage;
-		detail::captureState(this).swapchainReadable = readable;
+		auto& capture = detail::captureState(this);
+		capture.swapchainReadable = readable;
+		const auto probeSetting = getEnvironmentVariable("LVG_PRESENT_PROBE");
+		capture.presentProbe = detail::presentProbeRequested(probeSetting.value_or(""));
+		if (capture.presentProbe != detail::PresentProbe::Off)
+		{
+			const bool rgba8 = swapChainImageFormat_ == VK_FORMAT_B8G8R8A8_UNORM ||
+				swapChainImageFormat_ == VK_FORMAT_B8G8R8A8_SRGB ||
+				swapChainImageFormat_ == VK_FORMAT_R8G8B8A8_UNORM || swapChainImageFormat_ == VK_FORMAT_R8G8B8A8_SRGB;
+			if (!readable || !rgba8) throw std::runtime_error("LVG_PRESENT_PROBE: this surface does not support an RGBA8 swapchain copy");
+			capture.probeExtent = detail::presentProbeExtent(capture.presentProbe, swapChainExtent_);
+			capture.probeBuffers.resize(MAX_FRAMES_IN_FLIGHT);
+			consoleInfoStream() << "[LightVulkanGraphics] LVG_PRESENT_PROBE: " << *probeSetting
+				<< " GPU copy (" << capture.probeExtent.width << 'x' << capture.probeExtent.height
+				<< "), no CPU readback or extra fence wait (diagnostic)" << std::endl;
+		}
 		uint32_t qidx[2] = { qFamGfx, qFamPresent };
 		if (qFamGfx != qFamPresent)
 		{
