@@ -199,6 +199,19 @@ void TreeView::setNodeDetail(int node, std::string detail) {
 	}
 }
 
+void TreeView::setNodeColor(int node, Color color) {
+	if (Node* n = nodeAt(node)) {
+		n->color = color;
+		n->hasColor = true;
+	}
+}
+
+void TreeView::clearNodeColor(int node) {
+	if (Node* n = nodeAt(node)) {
+		n->hasColor = false;
+	}
+}
+
 const std::string& TreeView::nodeDetail(int node) const {
 	const Node* n = nodeAt(node);
 	return n ? n->detail : kEmptyString;
@@ -779,7 +792,12 @@ void TreeView::draw(DrawList& dl, const GuiContext& ctx) const {
 			}
 		}
 
-		Color const rowText = (selected && isEnabled) ? readableOn(selectedBg) : textColor;
+		Color const rowText = (selected && isEnabled) ? readableOn(selectedBg)
+		                      : (n.hasColor && isEnabled) ? n.color : textColor;
+		if (selected && isEnabled && n.hasColor) {
+			// The selection colours keep the text legible; a bar at the row's edge keeps the status colour.
+			dl.addRectFilled({ r.x, r.y + 1.0f, 4.0f, r.h - 2.0f }, n.color, 0.0f);
+		}
 		float const arrowX = baseX + static_cast<float>(rw.depth) * l.indent;
 		if (!n.children.empty()) {
 			Vec2 const centre{ std::round(arrowX + l.indent * 0.5f), std::round(r.y + r.h * 0.5f) };

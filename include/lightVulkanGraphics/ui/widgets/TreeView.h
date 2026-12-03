@@ -72,6 +72,11 @@ public:
 	// Dimmed secondary text drawn at the right-hand end of the row ("Mesh", "3 bones").
 	void setNodeDetail(int node, std::string detail);
 	const std::string& nodeDetail(int node) const;
+	// Overrides the label colour of one row. While the row is selected the selection colours keep the
+	// text legible and the colour shows as a bar at the row's left edge. clearNodeColor() restores the
+	// theme colour.
+	void setNodeColor(int node, Color color);
+	void clearNodeColor(int node);
 	// An application value carried by the node -- an index into the application's own
 	// data, say. Default 0.
 	void setNodeUserData(int node, std::int64_t value);
@@ -138,6 +143,8 @@ private:
 	struct Node {
 		std::string text;
 		std::string detail;
+		Color color{};
+		bool hasColor = false;
 		std::int64_t userData = 0;
 		int parent = -1;
 		int depth = 0;
