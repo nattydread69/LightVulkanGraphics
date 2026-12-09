@@ -46,6 +46,7 @@
 #include "widgets/Checkbox.h"
 #include "widgets/RadioButton.h"
 #include "widgets/Slider.h"
+#include "widgets/RangeSlider.h"
 #include "widgets/DragValue.h"
 #include "widgets/TextBox.h"
 #include "widgets/TextArea.h"

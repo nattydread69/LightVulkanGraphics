@@ -21,7 +21,7 @@ include/lightVulkanGraphics/ui/
     Ui.h             umbrella header — includes everything, defines `namespace lvgui`
     widgets/
         Label.h  Separator.h  Spacer.h  Button.h  Checkbox.h  RadioButton.h
-        Slider.h  DragValue.h  Vec3Field.h  TextBox.h  DropDown.h
+        Slider.h  RangeSlider.h  DragValue.h  Vec3Field.h  TextBox.h  DropDown.h
         ProgressBar.h  PlotLine.h  CollapsingSection.h  Row.h  ColorEdit.h  Image.h
         TabBar.h  ListBox.h  ContextMenu.h  LogView.h
 ```

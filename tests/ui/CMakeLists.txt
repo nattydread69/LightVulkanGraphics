@@ -106,6 +106,16 @@ target_compile_definitions(lvgui_slider_tests PRIVATE
 
 add_test(NAME lvgui_slider_tests COMMAND lvgui_slider_tests)
 
+# Two-handle numeric ranges: capture, coincident endpoints, keyboard, callbacks,
+# double precision, snapping and disabled states. No Vulkan device or window.
+add_executable(lvgui_rangeslider_tests test_rangeslider.cpp)
+target_link_libraries(lvgui_rangeslider_tests PRIVATE LightVulkanGraphics::UI)
+target_compile_features(lvgui_rangeslider_tests PRIVATE cxx_std_17)
+target_compile_definitions(lvgui_rangeslider_tests PRIVATE
+	LVG_UI_TEST_FONT_PATH="${PROJECT_SOURCE_DIR}/assets/fonts/Inter-Regular.ttf"
+)
+add_test(NAME lvgui_rangeslider_tests COMMAND lvgui_rangeslider_tests)
+
 # TextBox's editing state machine, headless -- same pattern as
 # test_slider.cpp/test_hittest.cpp. Includes the random-operation caret/anchor
 # boundary-validity property test from docs/gui/08-testing.md.

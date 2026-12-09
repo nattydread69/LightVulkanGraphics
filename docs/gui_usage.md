@@ -90,8 +90,34 @@ instead of through `VkApp`.
   width, at its preferred height, in the order you added it. `Row` (horizontal grouping)
   and `setBoundsOverride()` (absolute placement) are the two escape hatches — you won't
   need either for a typical parameter panel.
-- **Every value widget offers both a callback and a bound pointer.** Use whichever suits
-  the call site; you don't have to pick one style for the whole panel.
+- **Most value widgets offer both a callback and a bound pointer.** Use whichever suits
+  the call site; compound controls such as `RangeSlider` synchronize through callbacks
+  and setters.
+
+## Selecting an interval (3.6+)
+
+Use RangeSlider when a user needs two endpoints instead of one value. It accepts
+negative or nonzero bounds and keeps double precision. This example selects a
+frequency band; the widget itself has no assumptions about units:
+
+```cpp
+auto* band = panel->add<lvgui::RangeSlider>("Band", -100.0, 100.0, -20.0, 40.0);
+band->setFormat("%.1f");
+band->setUnitSuffix(" Hz");
+band->setOnChange([&](double lower, double upper) {
+    previewBand(lower, upper);
+});
+band->setOnCommit([&](double lower, double upper) {
+    analyseBand(lower, upper);
+});
+```
+
+Click the track or drag a handle; Shift makes dragging finer. Up/Down chooses the
+focused endpoint; Left/Right adjusts it; Home/End moves it to its limits. Handles
+cannot cross. To synchronize exact numeric fields, update them in OnChange and
+call `band->setValues(lower,upper)` when they change (callbacks default off).
+`setStep`, `setShowValue` and `setRange` offer snapping, display and domain control.
+See [the full contract](gui/05-widgets.md#rangeslider).
 
 ## Quick start
 

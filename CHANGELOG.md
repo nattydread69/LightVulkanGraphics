@@ -6,6 +6,13 @@ The format is based on Keep a Changelog, and the project follows semantic versio
 
 ## Unreleased
 
+### 3.6: reusable two-handle RangeSlider
+- `lightGraphics::ui::RangeSlider` selects two ordered values in arbitrary finite numeric bounds, including negative ranges.
+  It provides a shaded interval, click/drag handles with capture outside the panel, Shift fine dragging, keyboard endpoint
+  selection/adjustment, optional snapping, format/unit display and change/commit callbacks. Values remain double precision.
+- Available through `ui/Ui.h` or `ui/widgets/RangeSlider.h` (`LVG_UI_HAS_RANGE_SLIDER`). No recording, export or time-unit
+  assumptions; SoundAttitude supplies those in its own UI. Covered by headless input/precision/boundary tests.
+
 ### Fixed: part-drawn frames on Intel graphics under Windows (three swapchain images)
 - Swapchains now ask for three images in every present mode (as vkcube and the Khronos samples do). FIFO and
   IMMEDIATE asked for the surface minimum, two, so every frame cleared and redrew the image that had been on screen

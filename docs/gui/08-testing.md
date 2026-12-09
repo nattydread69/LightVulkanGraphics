@@ -50,6 +50,16 @@ add_test(NAME lvgui_widget_area_tests COMMAND lvgui_widget_area_tests)
 Plain `assert` plus a `main`, matching the rest of the project — these tests do not need
 fixtures or mocking.
 
+`lvgui_rangeslider_tests` covers arbitrary/negative domains, double-precision
+endpoints, invalid inputs, snapping with small mouse movements, capture outside
+the panel, coincident handles, keyboard/fine adjustment, reentrant numeric-field
+synchronization, change/commit callbacks and disabled/zero-span states. Run it with:
+
+```sh
+cmake --build build --target lvgui_rangeslider_tests
+ctest --test-dir build --output-on-failure -R '^lvgui_rangeslider_tests$'
+```
+
 ## The headless harness
 
 ```cpp

@@ -376,6 +376,60 @@ if showValue:
 Snap `fillEnd` and the handle rect to integer pixels. An unsnapped handle shimmers as it
 moves, which reads as low quality even when nobody can say why.
 
+## RangeSlider
+
+Available from 3.6 in `ui/widgets/RangeSlider.h` and the `ui/Ui.h` umbrella
+(`LVG_UI_HAS_RANGE_SLIDER`). A two-row widget for a numeric interval: the first row
+shows its label and optionally the selected values, and the second draws a shaded
+track with two handles. Values and bounds are `double`; there are no time/file semantics.
+
+```cpp
+auto* range = panel->add<RangeSlider>("Frequency", -100.0, 100.0, -20.0, 40.0);
+range->setFormat("%.1f");
+range->setUnitSuffix(" Hz");
+range->setOnChange([](double lower, double upper) { /* lightweight preview */ });
+range->setOnCommit([](double lower, double upper) { /* recompute expensive results */ });
+```
+
+The three-argument constructor `(label, min, max)` initially selects the full domain.
+`minimum()`, `maximum()`, `lowerValue()` and `upperValue()` inspect state.
+`setRange(min,max)` changes the domain and clamps the current selection without
+callbacks. `setValues(lower,upper,fireCallback=false)` clamps lower to the domain,
+then upper to `[lower,max]`; passing true calls OnChange, never OnCommit. Bounds,
+values and steps must be finite; invalid arguments throw `std::invalid_argument`
+before changing state. A domain's span must be finite and nonnegative. A zero span
+is drawable but inert. An actual domain change cancels an in-progress drag.
+
+`setStep(step)` snaps relative to min (zero = continuous; negative is invalid).
+Snapping clamps after rounding, preserves the exact endpoints even when the step
+does not divide the span, and retains sub-step mouse movement between frames.
+`setFormat`, `setUnitSuffix` and `setShowValue` configure the numeric display; the
+format is a printf format for one double, default `%.6g`. Hiding values leaves the
+full header width for the label. Set a domain-specific tooltip in the application.
+
+| Input | Behaviour |
+|---|---|
+| Click track | Move the nearer endpoint |
+| Grab handle | Retain its exact value until moved, without rounding to a pixel |
+| Drag | Move that endpoint within its limits, retaining capture outside the panel |
+| Shift + drag | One tenth sensitivity |
+| Coincident handles | Grab the left side to move lower, right side to move upper |
+| Up / Down while focused | Select lower / upper handle |
+| Left / Right | Move selected handle by the configured step, or 1% of the domain |
+| Shift + Left / Right, continuous | Move by 0.1% of the domain |
+| Home / End | Move selected handle to its allowed lower / upper limit |
+
+Handles cannot cross. OnChange fires as a user gesture changes values; OnCommit
+fires once on a changed mouse release or after a changed keyboard adjustment.
+Selecting a handle or a no-change grab emits neither. Numeric fields can be wired
+through setValues and OnChange without recursive callbacks; no inline text editor
+or pointer binding is implicit. Disabled widgets/ancestors ignore input and use the
+theme's disabled colours. Drawing, focus and capture use the standard widget API;
+no Vulkan/GLFW objects are needed to test it. Regression target:
+`lvgui_rangeslider_tests`.
+
+---
+
 ## DragValue
 
 An unbounded numeric scrubber — no track, no range. Essential for quantities like a
