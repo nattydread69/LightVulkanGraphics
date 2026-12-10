@@ -205,6 +205,34 @@ Texture2DState& resolve(AppTexture2D& table, Texture2DHandle handle)
 	return table.textures[handle.index];
 }
 
+void requireTexture2DSize(const Texture2DDescription& description)
+{
+	if (description.width == 0 || description.height == 0 || description.width > 16384 || description.height > 16384)
+	{
+		throw std::invalid_argument("Texture2D size must be 1..16384 in each dimension");
+	}
+}
+
+// A caller-built chain must have exactly the levels the texture will have, each the right size.
+void requireMipChain(const Texture2DDescription& d, const Texture2DMipChain& mips)
+{
+	if (mips.levels.size() != mipCount(d))
+	{
+		throw std::invalid_argument("Texture2D mip chain must have texture2DMipLevelCount(description) levels");
+	}
+	std::uint32_t w = d.width;
+	std::uint32_t h = d.height;
+	for (const std::vector<std::uint8_t>& level : mips.levels)
+	{
+		if (level.size() != static_cast<std::size_t>(w) * h * texelBytes(d.format))
+		{
+			throw std::invalid_argument("Texture2D mip level must be width * height * bytes-per-texel of its format");
+		}
+		w = std::max(1u, w / 2);
+		h = std::max(1u, h / 2);
+	}
+}
+
 }
 
 VkDescriptorSetLayout VkApp::materialTextureSetLayout()
@@ -236,16 +264,70 @@ VkDescriptorSetLayout VkApp::materialTextureSetLayout()
 	return table.setLayout;
 }
 
-Texture2DHandle VkApp::createTexture2D(const Texture2DDescription& description, const void* rgba8, std::size_t byteSize)
+std::uint32_t texture2DMipLevelCount(const Texture2DDescription& description)
 {
-	if (description.width == 0 || description.height == 0 || description.width > 16384 || description.height > 16384)
-	{
-		throw std::invalid_argument("Texture2D size must be 1..16384 in each dimension");
-	}
+	return mipCount(description);
+}
+
+Texture2DMipChain buildTexture2DMipChain(const Texture2DDescription& description, const void* rgba8, std::size_t byteSize)
+{
+	requireTexture2DSize(description);
 	if (rgba8 == nullptr || byteSize != static_cast<std::size_t>(description.width) * description.height * texelBytes(description.format))
 	{
 		throw std::invalid_argument("Texture2D data must be width * height * bytes-per-texel of its format (4, 8 or 16)");
 	}
+	Texture2DMipChain result;
+	const auto* bytes = static_cast<const std::uint8_t*>(rgba8);
+	if (isFloatFormat(description.format))
+	{
+		result.levels.emplace_back(bytes, bytes + byteSize);
+	}
+	else
+	{
+		result.levels = buildMipChain(description, bytes, mipCount(description));
+	}
+	return result;
+}
+
+Texture2DHandle VkApp::createTexture2D(const Texture2DDescription& description, const void* rgba8, std::size_t byteSize)
+{
+	requireTexture2DSize(description);
+	if (rgba8 == nullptr || byteSize != static_cast<std::size_t>(description.width) * description.height * texelBytes(description.format))
+	{
+		throw std::invalid_argument("Texture2D data must be width * height * bytes-per-texel of its format (4, 8 or 16)");
+	}
+	const Texture2DHandle handle = createTexture2DStorage(description);
+	try
+	{
+		updateTexture2D(handle, rgba8, byteSize);
+	}
+	catch (...)
+	{
+		destroyTexture2D(handle);
+		throw;
+	}
+	return handle;
+}
+
+Texture2DHandle VkApp::createTexture2D(const Texture2DDescription& description, const Texture2DMipChain& mips)
+{
+	requireTexture2DSize(description);
+	requireMipChain(description, mips);
+	const Texture2DHandle handle = createTexture2DStorage(description);
+	try
+	{
+		uploadTexture2DChain(handle, mips.levels);
+	}
+	catch (...)
+	{
+		destroyTexture2D(handle);
+		throw;
+	}
+	return handle;
+}
+
+Texture2DHandle VkApp::createTexture2DStorage(const Texture2DDescription& description)
+{
 	const VkFormat format = vulkanFormat(description.format);
 	VkFormatProperties properties {};
 	vkGetPhysicalDeviceFormatProperties(physicalDevice_, format, &properties);
@@ -332,15 +414,6 @@ Texture2DHandle VkApp::createTexture2D(const Texture2DDescription& description, 
 		table.textures[index].alive = true;
 		handle = {index, generation};
 	}
-	try
-	{
-		updateTexture2D(handle, rgba8, byteSize);
-	}
-	catch (...)
-	{
-		destroyTexture2D(handle);
-		throw;
-	}
 	return handle;
 }
 
@@ -359,6 +432,28 @@ void VkApp::updateTexture2D(Texture2DHandle handle, const void* rgba8, std::size
 	const auto chain = isFloatFormat(d.format)
 		? std::vector<std::vector<std::uint8_t>>{std::vector<std::uint8_t>(static_cast<const std::uint8_t*>(rgba8), static_cast<const std::uint8_t*>(rgba8) + byteSize)}
 		: buildMipChain(d, static_cast<const std::uint8_t*>(rgba8), state.mipLevels);
+	uploadTexture2DChain(handle, chain);
+}
+
+void VkApp::updateTexture2D(Texture2DHandle handle, const Texture2DMipChain& mips)
+{
+	Texture2DDescription description;
+	{
+		std::lock_guard<std::mutex> lock(texture2DMutex());
+		description = resolve(tableFor(this), handle).description;
+	}
+	requireMipChain(description, mips);
+	uploadTexture2DChain(handle, mips.levels);
+}
+
+void VkApp::uploadTexture2DChain(Texture2DHandle handle, const std::vector<std::vector<std::uint8_t>>& chain)
+{
+	Texture2DState state;
+	{
+		std::lock_guard<std::mutex> lock(texture2DMutex());
+		state = resolve(tableFor(this), handle);
+	}
+	const Texture2DDescription& d = state.description;
 	std::size_t total = 0;
 	std::vector<VkBufferImageCopy> regions;
 	std::uint32_t w = d.width;

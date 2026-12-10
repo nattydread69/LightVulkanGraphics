@@ -608,6 +608,10 @@ namespace lightGraphics
 			std::uint32_t* width = nullptr, std::uint32_t* height = nullptr);
 		// Replaces all pixels (same size as at creation). Materials using the texture show the new pixels.
 		void updateTexture2D(Texture2DHandle handle, const void* rgba8, std::size_t byteSize);
+		// 3.6: the same with a chain from buildTexture2DMipChain (built on any thread), so these calls only upload. The chain must
+		// match the description: texture2DMipLevelCount levels of the right sizes, else std::invalid_argument.
+		Texture2DHandle createTexture2D(const Texture2DDescription& description, const Texture2DMipChain& mips);
+		void updateTexture2D(Texture2DHandle handle, const Texture2DMipChain& mips);
 		// Frees it once the GPU is done with it. Destroy materials that use it first.
 		void destroyTexture2D(Texture2DHandle handle);
 
@@ -1561,6 +1565,8 @@ namespace lightGraphics
 		void freeMaterialTextureSet(VkDescriptorSet set);
 		VkDescriptorSetLayout materialTextureSetLayout();
 		void destroyTexture2DResources();
+		Texture2DHandle createTexture2DStorage(const Texture2DDescription& description);
+		void uploadTexture2DChain(Texture2DHandle handle, const std::vector<std::vector<std::uint8_t>>& chain);
 		void destroyComputeResources();
 		// True while recorded or submitted uploads may still reference a resource being
 		// destroyed: destroyBuffer()/destroyTexture() then defer through retire().

@@ -79,6 +79,14 @@ The format is based on Keep a Changelog, and the project follows semantic versio
 - Defines `LVG_HAS_CUSTOM_TEXTURED` and `LVG_HAS_FLOAT_TEXTURE2D`. Additive: no existing enum value, struct layout or function
   signature changed. Tests: `test_core_types` (validation) and the extended `material_texture_compute_integration_test` (float textures,
   a CustomTextured material, size checks). Motivated by SoundMaterials' GPU material preview, which uses nothing else from the engine.
+- New `Texture2DMipChain`, `texture2DMipLevelCount()` and `buildTexture2DMipChain()` (`LVG_HAS_TEXTURE2D_MIP_CHAIN`), with
+  `VkApp::createTexture2D(description, mips)` and `VkApp::updateTexture2D(handle, mips)`. The CPU box-filter mip chain was built
+  inside `createTexture2D` / `updateTexture2D` on the thread that owns the VkApp (about 1.5 s for a 4608x2304 atlas pair, a visible
+  stall). `buildTexture2DMipChain` does the same work with no Vulkan state, so it can run on a worker thread, and the new overloads
+  only validate (`std::invalid_argument` for a wrong level count or size) and upload. The chain is the one the single-image calls
+  build, so results are identical. Additive; existing signatures unchanged. Tests: `test_core_types` (levels, sizes, sRGB averaging,
+  float and no-mip textures) and `material_texture_compute_integration_test` (create/update from a chain, mismatches rejected).
+  Motivated by SoundScene's PBR terrain atlases.
 
 ### 3.5: GraphicsUnavailableError
 - New `lightGraphics::GraphicsUnavailableError` (`LightVulkanGraphicsLogging.h`, macro `LVG_HAS_GRAPHICS_UNAVAILABLE_ERROR`), thrown by `VkApp::init` when the window or Vulkan cannot be started (no loader or ICD, no suitable GPU, no display). `what()` is a sentence for the end user and `technicalDetail()` keeps the underlying error. Later failures keep their original exception types. It derives from `std::runtime_error`, so existing handlers still catch it; no ABI change to existing classes. A missing `libvulkan` itself still fails at load time because the library links the loader directly.

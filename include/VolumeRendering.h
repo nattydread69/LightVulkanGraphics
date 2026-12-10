@@ -44,6 +44,8 @@
 #define LVG_HAS_FLOAT_TEXTURE2D 1
 #define LVG_HAS_SWAPCHAIN_SRGB_QUERY 1
 #define LVG_HAS_CAMERA_PROJECTION_SHIFT 1
+// Defined from 3.6: buildTexture2DMipChain and the createTexture2D / updateTexture2D overloads taking a Texture2DMipChain.
+#define LVG_HAS_TEXTURE2D_MIP_CHAIN 1
 
 namespace lightGraphics
 {
@@ -238,6 +240,22 @@ struct Texture2DDescription
 	// 3.5: sampling filter. Nearest also selects nearest mip selection; pair it with generateMipmaps = false for crisp pixel art.
 	Texture2DFilter filter = Texture2DFilter::Linear;
 };
+
+// 3.6: a ready-made mip chain, so a large texture's (CPU) mip generation can run on a worker thread instead of inside
+// createTexture2D / updateTexture2D on the thread that owns the VkApp. levels[0] is the base image (width * height texels), each
+// following level is half the size in each dimension (rounded down, at least 1), down to 1x1. Texels are packed like the
+// single-image calls (4 bytes for the 8-bit formats). Floating-point formats and generateMipmaps = false have exactly one level.
+struct Texture2DMipChain
+{
+	std::vector<std::vector<std::uint8_t>> levels;
+};
+
+// 3.6: the number of levels a texture with this description has (1 for float formats or generateMipmaps = false).
+std::uint32_t texture2DMipLevelCount(const Texture2DDescription& description);
+
+// 3.6: builds the chain createTexture2D would build from `rgba8` itself (same box filter, sRGB averaged in linear light). Pure CPU
+// work with no Vulkan or VkApp state: safe to call from any thread. Throws std::invalid_argument for a bad size or byteSize.
+Texture2DMipChain buildTexture2DMipChain(const Texture2DDescription& description, const void* rgba8, std::size_t byteSize);
 
 // ---- compute (3.4) ----
 struct ComputeKernelDescription

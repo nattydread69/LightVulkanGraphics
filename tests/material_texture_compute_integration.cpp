@@ -129,6 +129,31 @@ int main()
 		expect(hdr.isValid() && parameterTable.isValid(), "16-bit and 32-bit float textures are created");
 		table[0] = 0.25f;
 		app.updateTexture2D(parameterTable, table.data(), table.size() * sizeof(float));
+		// 3.6: a chain built off the VkApp thread uploads without any CPU mip work in the call.
+		{
+			lightGraphics::Texture2DDescription mipped;
+			mipped.width = 8;
+			mipped.height = 4;
+			mipped.format = lightGraphics::Texture2DFormat::RGBA8_SRGB;
+			std::vector<std::uint8_t> big(8 * 4 * 4, 90);
+			const auto chain = lightGraphics::buildTexture2DMipChain(mipped, big.data(), big.size());
+			expect(chain.levels.size() == lightGraphics::texture2DMipLevelCount(mipped) && chain.levels.size() == 4, "an 8x4 texture has four levels");
+			const auto fromChain = app.createTexture2D(mipped, chain);
+			expect(fromChain.isValid(), "a texture is created from a prebuilt mip chain");
+			app.updateTexture2D(fromChain, chain);
+			lightGraphics::Texture2DMipChain truncated = chain;
+			truncated.levels.pop_back();
+			bool chainRejected = false;
+			try { (void)app.createTexture2D(mipped, truncated); } catch (const std::invalid_argument&) { chainRejected = true; }
+			expect(chainRejected, "a chain with too few levels is rejected");
+			chainRejected = false;
+			truncated = chain;
+			truncated.levels[1].pop_back();
+			try { app.updateTexture2D(fromChain, truncated); } catch (const std::invalid_argument&) { chainRejected = true; }
+			expect(chainRejected, "a chain with a wrongly sized level is rejected");
+			const auto floatChain = lightGraphics::buildTexture2DMipChain(tableDescription, table.data(), table.size() * sizeof(float));
+			expect(floatChain.levels.size() == 1 && app.createTexture2D(tableDescription, floatChain).isValid(), "a float texture's chain has one level");
+		}
 		bool wrongSize = false;
 		try { app.updateTexture2D(hdr, hdrPixels.data(), 2 * 2 * 4); } catch (const std::invalid_argument&) { wrongSize = true; }
 		expect(wrongSize, "a float texture update with 8-bit sized data is rejected");

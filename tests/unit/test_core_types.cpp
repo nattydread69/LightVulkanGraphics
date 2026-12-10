@@ -1018,6 +1018,38 @@ namespace
 		require(lightGraphics::Texture2DDescription{}.filter == lightGraphics::Texture2DFilter::Linear,
 			"Texture2DDescription should default to linear filtering");
 
+		// 3.6: mip chains can be built without a VkApp (and so on a worker thread).
+		{
+			lightGraphics::Texture2DDescription d;
+			d.width = 5;
+			d.height = 3;
+			d.format = lightGraphics::Texture2DFormat::RGBA8_UNORM;
+			std::vector<std::uint8_t> pixels(5 * 3 * 4, 100);
+			const auto chain = lightGraphics::buildTexture2DMipChain(d, pixels.data(), pixels.size());
+			require(chain.levels.size() == 3 && lightGraphics::texture2DMipLevelCount(d) == 3, "a 5x3 texture has levels 5x3, 2x1, 1x1");
+			require(chain.levels[0] == pixels, "level 0 is the source image");
+			require(chain.levels[1].size() == 2 * 1 * 4 && chain.levels[2].size() == 4, "levels halve, rounding down, to 1x1");
+			require(chain.levels[2][0] == 100 && chain.levels[2][3] == 100, "a flat image stays flat down the chain");
+			bool rejected = false;
+			try { (void)lightGraphics::buildTexture2DMipChain(d, pixels.data(), pixels.size() - 4); }
+			catch (const std::invalid_argument&) { rejected = true; }
+			require(rejected, "a chain from wrongly sized data is rejected");
+			d.generateMipmaps = false;
+			require(lightGraphics::buildTexture2DMipChain(d, pixels.data(), pixels.size()).levels.size() == 1, "generateMipmaps = false gives one level");
+			d.generateMipmaps = true;
+			d.format = lightGraphics::Texture2DFormat::RGBA32_SFLOAT;
+			std::vector<float> floats(5 * 3 * 4, 0.5f);
+			require(lightGraphics::buildTexture2DMipChain(d, floats.data(), floats.size() * sizeof(float)).levels.size() == 1, "float formats give one level");
+			// sRGB colour is averaged in linear light: black and white average to sRGB 188, not 128.
+			lightGraphics::Texture2DDescription s;
+			s.width = 2;
+			s.height = 1;
+			s.format = lightGraphics::Texture2DFormat::RGBA8_SRGB;
+			const std::vector<std::uint8_t> bw = {0, 0, 0, 255, 255, 255, 255, 255};
+			const auto sc = lightGraphics::buildTexture2DMipChain(s, bw.data(), bw.size());
+			require(sc.levels.size() == 2 && sc.levels[1][0] >= 187 && sc.levels[1][0] <= 189, "sRGB mips average in linear light");
+		}
+
 		lightGraphics::ClippingDescription clipping;
 		clipping.clipPlaneEnabled = true;
 		clipping.clipPlaneNormal = {0.0f, 1.0f, 0.0f};
