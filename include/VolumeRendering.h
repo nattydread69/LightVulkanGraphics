@@ -46,6 +46,9 @@
 #define LVG_HAS_CAMERA_PROJECTION_SHIFT 1
 // Defined from 3.6: buildTexture2DMipChain and the createTexture2D / updateTexture2D overloads taking a Texture2DMipChain.
 #define LVG_HAS_TEXTURE2D_MIP_CHAIN 1
+// Defined from 3.7: DrawOptions::castsShadow (drawMesh meshes in the shadow pass) and, for CustomTextured shaders, the lighting uniform and shadow maps
+// at descriptor set 0, bindings 1 and 2 (the layout of flexible_shape.frag), which every mesh material already had.
+#define LVG_HAS_MESH_SHADOW_CASTERS 1
 
 namespace lightGraphics
 {
@@ -179,6 +182,11 @@ enum class ShaderSelection
 	// `parameters` / `parameters2` arrive as the fragment push constants after the model matrix, exactly as for Textured. Descriptor
 	// set 0 is the camera uniform and the vertex push constant is the model matrix, as for every mesh material. All textures are
 	// optional. Use it for physically based or other multi-texture shading that the built-in shaders do not cover.
+	// 3.7: the fragment stage may also declare the scene lighting and the shadow maps, which every mesh material's pipeline layout contains:
+	//   layout(set = 0, binding = 1) uniform Lighting { vec4 ambientAndCount; ShaderLight lights[16]; mat4 shadowMatrices[16]; } lighting;
+	//   layout(set = 0, binding = 2) uniform sampler2DArrayShadow shadowMaps;
+	// with ShaderLight and the shadow lookup (shadowInfo.x = layer or < 0, .y = depth bias, .z = normal bias, .w = strength) exactly as in
+	// shaders/flexible_shape.frag. A mesh casts shadows only when drawn with DrawOptions::castsShadow.
 	CustomTextured
 };
 
@@ -387,6 +395,9 @@ struct DrawOptions
 {
 	RenderLayer layer = RenderLayer::Opaque;
 	float sortKey = 0.0f;
+	// 3.7: the mesh also renders into the shadow maps of the shadow-casting directional and spot lights (depth only, the same pass as the shape
+	// objects), so it shadows other things. Default false: static meshes never cast shadows, as before. Used by drawMesh only.
+	bool castsShadow = false;
 };
 
 struct DrawOrderEntry

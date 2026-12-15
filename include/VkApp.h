@@ -817,6 +817,10 @@ namespace lightGraphics
 		// in which case those submeshes fall back to shadowPipeline_.
 		VkPipelineLayout shadowCutoutPipelineLayout_ = VK_NULL_HANDLE;
 		VkPipeline shadowCutoutPipeline_ = VK_NULL_HANDLE;
+		// 3.7: depth-only pipeline for drawMesh meshes with DrawOptions::castsShadow (vertex layout of MeshVertex, push constants = light view-projection
+		// and the mesh's model matrix).
+		VkPipelineLayout shadowMeshPipelineLayout_ = VK_NULL_HANDLE;
+		VkPipeline shadowMeshPipeline_ = VK_NULL_HANDLE;
 
 		// Multiple pipelines for different rendering modes
 		VkPipeline flexibleShapePipeline_ = VK_NULL_HANDLE;

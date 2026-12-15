@@ -1132,6 +1132,15 @@ namespace
 						std::numeric_limits<float>::infinity()});
 			},
 			"draw options should reject non-finite sort keys");
+		// 3.7: meshes do not cast shadows unless asked to, and asking is a valid option.
+		const lightGraphics::DrawOptions defaults;
+		require(!defaults.castsShadow, "static meshes should not cast shadows by default");
+		lightGraphics::DrawOptions casting;
+		casting.castsShadow = true;
+		lightGraphics::validateDrawOptions(casting);
+#ifndef LVG_HAS_MESH_SHADOW_CASTERS
+		require(false, "LVG_HAS_MESH_SHADOW_CASTERS should be defined");
+#endif
 	}
 
 	void testVolumeTwoReportsAndDocumentation()

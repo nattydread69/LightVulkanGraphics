@@ -6,6 +6,16 @@ The format is based on Keep a Changelog, and the project follows semantic versio
 
 ## Unreleased
 
+### 3.7: static meshes can cast shadows; custom shaders can read the lights and shadow maps
+- `DrawOptions::castsShadow` (default `false`, so nothing changes for existing code): a `drawMesh` mesh with it set is also rendered into the
+  shadow maps of the shadow-casting directional and spot lights, in the same depth-only pass as the shape objects
+  (`shadow_mesh.vert`, a pipeline with the `MeshVertex` layout and the model matrix as a push constant). Before, only shape objects and rigged
+  meshes cast shadows. Feature macro `LVG_HAS_MESH_SHADOW_CASTERS`.
+- Receiving needs no change: every mesh material, `CustomTextured` included, already has the lighting uniform (set 0, binding 1) and the shadow maps
+  (set 0, binding 2, `sampler2DArrayShadow`) in its pipeline layout, as `flexible_shape.frag` uses them. This is now documented in
+  `ShaderSelection::CustomTextured`; the matrices, the layer (`shadowInfo.x`), the bias (`y`, `z`) and the strength (`w`) are the ones `flexible_shape.frag`
+  reads.
+
 ### 3.6: reusable two-handle RangeSlider
 - `lightGraphics::ui::RangeSlider` selects two ordered values in arbitrary finite numeric bounds, including negative ranges.
   It provides a shaded interval, click/drag handles with capture outside the panel, Shift fine dragging, keyboard endpoint

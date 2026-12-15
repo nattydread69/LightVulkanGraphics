@@ -315,6 +315,16 @@ namespace lightGraphics
 			vkDestroyPipelineLayout(device_, shadowCutoutPipelineLayout_, nullptr);
 			shadowCutoutPipelineLayout_ = VK_NULL_HANDLE;
 		}
+		if (shadowMeshPipeline_ != VK_NULL_HANDLE)
+		{
+			vkDestroyPipeline(device_, shadowMeshPipeline_, nullptr);
+			shadowMeshPipeline_ = VK_NULL_HANDLE;
+		}
+		if (shadowMeshPipelineLayout_ != VK_NULL_HANDLE)
+		{
+			vkDestroyPipelineLayout(device_, shadowMeshPipelineLayout_, nullptr);
+			shadowMeshPipelineLayout_ = VK_NULL_HANDLE;
+		}
 		if (shadowRenderPass_ == VK_NULL_HANDLE)
 		{
 			return;
@@ -413,6 +423,48 @@ namespace lightGraphics
 		gp.subpass = 0;
 		VK_CHECK(vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &gp, nullptr, &shadowPipeline_));
 		vkDestroyShaderModule(device_, vs, nullptr);
+
+		// 3.7: the same state for drawMesh meshes with DrawOptions::castsShadow: one vertex binding (MeshVertex, position only is read) and the model
+		// matrix as a push constant after the light's view-projection.
+		{
+			auto meshVsCode = readFile(findShaderPath("shadow_mesh.vert.spv"));
+			VkShaderModuleCreateInfo meshSmi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+			meshSmi.codeSize = meshVsCode.size();
+			meshSmi.pCode = reinterpret_cast<const uint32_t*>(meshVsCode.data());
+			VkShaderModule meshVs{};
+			VK_CHECK(vkCreateShaderModule(device_, &meshSmi, nullptr, &meshVs));
+
+			VkPushConstantRange meshPush{};
+			meshPush.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+			meshPush.size = sizeof(glm::mat4) * 2;
+			VkPipelineLayoutCreateInfo meshPlci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+			meshPlci.pushConstantRangeCount = 1;
+			meshPlci.pPushConstantRanges = &meshPush;
+			VK_CHECK(vkCreatePipelineLayout(device_, &meshPlci, nullptr, &shadowMeshPipelineLayout_));
+
+			VkVertexInputBindingDescription meshBind{};
+			meshBind.binding = 0;
+			meshBind.stride = sizeof(MeshVertex);
+			meshBind.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+			VkVertexInputAttributeDescription meshAttr{0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(MeshVertex, position)};
+			VkPipelineVertexInputStateCreateInfo meshVi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+			meshVi.vertexBindingDescriptionCount = 1;
+			meshVi.pVertexBindingDescriptions = &meshBind;
+			meshVi.vertexAttributeDescriptionCount = 1;
+			meshVi.pVertexAttributeDescriptions = &meshAttr;
+
+			VkPipelineShaderStageCreateInfo meshStage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+			meshStage.stage = VK_SHADER_STAGE_VERTEX_BIT;
+			meshStage.module = meshVs;
+			meshStage.pName = "main";
+			VkGraphicsPipelineCreateInfo meshGp = gp;
+			meshGp.stageCount = 1;
+			meshGp.pStages = &meshStage;
+			meshGp.pVertexInputState = &meshVi;
+			meshGp.layout = shadowMeshPipelineLayout_;
+			VK_CHECK(vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &meshGp, nullptr, &shadowMeshPipeline_));
+			vkDestroyShaderModule(device_, meshVs, nullptr);
+		}
 
 		// Cutout variant (see shadowCutoutPipeline_'s comment, VkApp.h): same
 		// state plus the texture coordinate and a fragment stage that discards

@@ -820,6 +820,16 @@ namespace lightGraphics
 			vkDestroyPipelineLayout(device_, shadowCutoutPipelineLayout_, nullptr);
 			shadowCutoutPipelineLayout_ = VK_NULL_HANDLE;
 		}
+		if (shadowMeshPipeline_ != VK_NULL_HANDLE)
+		{
+			vkDestroyPipeline(device_, shadowMeshPipeline_, nullptr);
+			shadowMeshPipeline_ = VK_NULL_HANDLE;
+		}
+		if (shadowMeshPipelineLayout_ != VK_NULL_HANDLE)
+		{
+			vkDestroyPipelineLayout(device_, shadowMeshPipelineLayout_, nullptr);
+			shadowMeshPipelineLayout_ = VK_NULL_HANDLE;
+		}
 		if (riggedPipelineLayout_ != VK_NULL_HANDLE)
 		{
 			vkDestroyPipelineLayout(device_, riggedPipelineLayout_, nullptr);
@@ -3203,7 +3213,24 @@ namespace lightGraphics
 		                               indexCount_ > 0 &&
 		                               shapeGeometries_.size() >= 8;
 		const bool hasRiggedObjects = !riggedInstances_.empty();
-		if (!hasRegularObjects && !hasRiggedObjects)
+		// 3.7: drawMesh meshes with DrawOptions::castsShadow.
+		std::vector<const MeshDrawRequest*> meshCasters;
+		if (shadowMeshPipeline_ != VK_NULL_HANDLE)
+		{
+			for (const MeshDrawRequest& request : meshDrawRequests_)
+			{
+				if (!request.drawOptions.castsShadow || request.mesh.index >= customMeshes_.size())
+				{
+					continue;
+				}
+				const CustomMeshResource& mesh = customMeshes_[request.mesh.index];
+				if (mesh.alive && mesh.indexCount > 0 && mesh.generation == request.mesh.generation)
+				{
+					meshCasters.push_back(&request);
+				}
+			}
+		}
+		if (!hasRegularObjects && !hasRiggedObjects && meshCasters.empty())
 		{
 			return;
 		}
@@ -3360,6 +3387,22 @@ namespace lightGraphics
 					vkCmdBindVertexBuffers(cmd, 0, 2, buffers.data(), offsets.data());
 					vkCmdBindIndexBuffer(cmd, meshData.indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
 					vkCmdDrawIndexed(cmd, meshData.indexCount, 1, 0, 0, 0);
+				}
+			}
+
+			if (!meshCasters.empty())
+			{
+				vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowMeshPipeline_);
+				vkCmdPushConstants(cmd, shadowMeshPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
+				for (const MeshDrawRequest* request : meshCasters)
+				{
+					const CustomMeshResource& mesh = customMeshes_[request->mesh.index];
+					const glm::mat4 model = request->transform.matrix();
+					vkCmdPushConstants(cmd, shadowMeshPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, sizeof(push), sizeof(model), &model);
+					const VkDeviceSize meshOffset = 0;
+					vkCmdBindVertexBuffers(cmd, 0, 1, &mesh.vertexBuffer.buffer, &meshOffset);
+					vkCmdBindIndexBuffer(cmd, mesh.indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
+					vkCmdDrawIndexed(cmd, mesh.indexCount, 1, 0, 0, 0);
 				}
 			}
 
