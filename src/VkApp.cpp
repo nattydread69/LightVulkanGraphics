@@ -19,6 +19,7 @@
 #include "VkApp.h"
 #include "VkAppValidation.h"
 #include "VkAppQueueSelection.h"
+#include "VkAppPortability.h"
 #include "VkAppFrameSync.h"
 #include "VkAppFramePacing.h"
 #include "VkAppCapture.h"
@@ -1774,6 +1775,13 @@ namespace lightGraphics
 			appendUniqueExtension(exts, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 		}
 
+		// MoltenVK (macOS) is only enumerated with portability enumeration enabled; see VkAppPortability.h.
+		const bool portabilityEnumeration = detail::shouldEnablePortabilityEnumeration(availableExtensions);
+		if (portabilityEnumeration)
+		{
+			appendUniqueExtension(exts, detail::kPortabilityEnumerationExtension);
+		}
+
 		VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO};
 		ai.apiVersion = VK_API_VERSION_1_1;
 
@@ -1786,6 +1794,10 @@ namespace lightGraphics
 		detail::ValidationFeatures validationFeatures;
 
 		VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+		if (portabilityEnumeration)
+		{
+			ii.flags |= detail::kEnumeratePortabilityBit;
+		}
 		ii.pApplicationInfo = &ai;
 		ii.enabledExtensionCount = (uint32_t)exts.size();
 		ii.ppEnabledExtensionNames = exts.data();
@@ -1899,6 +1911,11 @@ namespace lightGraphics
 			vkGetPhysicalDeviceFeatures(pd, &support.features);
 
 			support.score = physicalDeviceTypeScore(support.properties.deviceType);
+			if (detail::isPortabilityDevice(extensions))
+			{
+				// Usable (MoltenVK on macOS), but any fully conformant device is preferred.
+				support.score -= detail::kPortabilityDeviceScorePenalty;
+			}
 			if (support.graphicsFamily == support.presentFamily)
 			{
 				support.score += 100;
@@ -1958,15 +1975,20 @@ namespace lightGraphics
 			qci.pQueuePriorities = &prio;
 			qcis.push_back(qci);
 		}
-		const char* devExts[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+		std::vector<const char*> devExts{ VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+		if (detail::isPortabilityDevice(enumerateDeviceExtensions(physicalDevice_)))
+		{
+			// Required by the specification for portability implementations such as MoltenVK.
+			devExts.push_back(detail::kPortabilitySubsetExtension);
+		}
 		VkPhysicalDeviceFeatures enabledFeatures{};
 		enabledFeatures.fillModeNonSolid = supportsNonSolidFill_ ? VK_TRUE : VK_FALSE;
 		enabledFeatures.wideLines = supportsWideLines_ ? VK_TRUE : VK_FALSE;
 		VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
 		dci.queueCreateInfoCount = (uint32_t) qcis.size();
 		dci.pQueueCreateInfos = qcis.data();
-		dci.enabledExtensionCount = 1;
-		dci.ppEnabledExtensionNames = devExts;
+		dci.enabledExtensionCount = static_cast<uint32_t>(devExts.size());
+		dci.ppEnabledExtensionNames = devExts.data();
 		dci.pEnabledFeatures = &enabledFeatures;
 		if (validationEnabled_)
 		{

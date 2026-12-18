@@ -6,6 +6,16 @@ The format is based on Keep a Changelog, and the project follows semantic versio
 
 ## Unreleased
 
+### macOS groundwork: Vulkan portability (MoltenVK)
+- `VkApp` and the splash screen enable `VK_KHR_portability_enumeration` and set `VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR`
+  when the loader offers it. Since loader 1.3.216 MoltenVK is not enumerated without both, so on macOS no GPU was found.
+- A device that advertises `VK_KHR_portability_subset` now has it enabled at device creation, as the specification requires.
+  The splash screen (a Vulkan 1.0 instance) also enables `VK_KHR_get_physical_device_properties2` in that case.
+- Portability devices are scored 10000 lower, so a fully conformant GPU is always chosen when one exists: device selection
+  on Linux and Windows is unchanged. Decisions live in `include/internal/VkAppPortability.h`, tested by `portability_test`
+  without a GPU. No public header or class layout changed (ABI-compatible).
+- Not yet built or run on a Mac: app bundling, MoltenVK packaging and Retina scaling remain to be verified there.
+
 ### 3.7: static meshes can cast shadows; custom shaders can read the lights and shadow maps
 - `DrawOptions::castsShadow` (default `false`, so nothing changes for existing code): a `drawMesh` mesh with it set is also rendered into the
   shadow maps of the shadow-casting directional and spot lights, in the same depth-only pass as the shape objects

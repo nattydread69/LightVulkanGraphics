@@ -19,6 +19,7 @@
 #include "SplashScreen.h"
 
 #include "ImageLoad.h"
+#include "VkAppPortability.h"
 
 #include <vulkan/vulkan.h>
 #define GLFW_INCLUDE_VULKAN
@@ -200,12 +201,34 @@ namespace lightGraphics
 			}
 			std::vector<const char*> extensions(glfwExt, glfwExt + count);
 
+			// MoltenVK (macOS) is only enumerated with portability enumeration; see VkAppPortability.h. This instance is
+			// Vulkan 1.0, so VK_KHR_portability_subset on the device also needs VK_KHR_get_physical_device_properties2.
+			std::uint32_t instanceExtCount = 0;
+			vkEnumerateInstanceExtensionProperties(nullptr, &instanceExtCount, nullptr);
+			std::vector<VkExtensionProperties> instanceExts(instanceExtCount);
+			vkEnumerateInstanceExtensionProperties(nullptr, &instanceExtCount, instanceExts.data());
+			instanceExts.resize(instanceExtCount);
+			const bool portabilityEnumeration = lightGraphics::detail::shouldEnablePortabilityEnumeration(instanceExts);
+			if (portabilityEnumeration)
+			{
+				extensions.push_back(lightGraphics::detail::kPortabilityEnumerationExtension);
+				if (lightGraphics::detail::hasExtensionNamed(instanceExts,
+				                                             VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME))
+				{
+					extensions.push_back(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+				}
+			}
+
 			VkApplicationInfo app{};
 			app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
 			app.pApplicationName = "SplashScreen";
 			app.apiVersion = VK_API_VERSION_1_0;
 			VkInstanceCreateInfo ici{};
 			ici.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+			if (portabilityEnumeration)
+			{
+				ici.flags |= lightGraphics::detail::kEnumeratePortabilityBit;
+			}
 			ici.pApplicationInfo = &app;
 			ici.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size());
 			ici.ppEnabledExtensionNames = extensions.data();
@@ -265,13 +288,22 @@ namespace lightGraphics
 			qci.queueFamilyIndex = family;
 			qci.queueCount = 1;
 			qci.pQueuePriorities = &priority;
-			const char* devExt = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+			std::vector<const char*> devExts{ VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+			std::uint32_t physicalExtCount = 0;
+			vkEnumerateDeviceExtensionProperties(physical, nullptr, &physicalExtCount, nullptr);
+			std::vector<VkExtensionProperties> physicalExts(physicalExtCount);
+			vkEnumerateDeviceExtensionProperties(physical, nullptr, &physicalExtCount, physicalExts.data());
+			physicalExts.resize(physicalExtCount);
+			if (lightGraphics::detail::isPortabilityDevice(physicalExts))
+			{
+				devExts.push_back(lightGraphics::detail::kPortabilitySubsetExtension);
+			}
 			VkDeviceCreateInfo dci{};
 			dci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
 			dci.queueCreateInfoCount = 1;
 			dci.pQueueCreateInfos = &qci;
-			dci.enabledExtensionCount = 1;
-			dci.ppEnabledExtensionNames = &devExt;
+			dci.enabledExtensionCount = static_cast<std::uint32_t>(devExts.size());
+			dci.ppEnabledExtensionNames = devExts.data();
 			if (vkCreateDevice(physical, &dci, nullptr, &device) != VK_SUCCESS)
 			{
 				device = VK_NULL_HANDLE;
