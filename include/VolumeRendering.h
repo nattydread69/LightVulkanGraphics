@@ -207,7 +207,7 @@ struct MaterialDescription
 	ShaderProgramDescription shaderProgram;
 	// 3.4: textures for the Textured, TexturedUnlit and TerrainSplat shaders (slot i is binding i of descriptor set 1). Unused slots are
 	// left default; the material samples a white texel there. The textures must outlive the material.
-	std::array<Texture2DHandle, 10> textures {};
+	std::array<Texture2DHandle, 12> textures {};
 	// 3.4: per-material constants for those shaders (see ShaderSelection::Textured / TerrainSplat).
 	glm::vec4 parameters {1.0f, 1.0f, 1.0f, 1.0f};
 	glm::vec4 parameters2 {1.0f, 1.0f, 1.0f, 1.0f};

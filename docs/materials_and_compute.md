@@ -21,7 +21,7 @@ Mip chains are built on the CPU with a box filter (sRGB colour is averaged in li
 
 ## Materials with textures
 
-`MaterialDescription::textures` (10 slots = bindings 0-9 of descriptor set 1) and `parameters` / `parameters2` (two `vec4`s, fragment push
+`MaterialDescription::textures` (12 slots = bindings 0-11 of descriptor set 1; 3.9 raised it from 10) and `parameters` / `parameters2` (two `vec4`s, fragment push
 constants) feed the built-in textured shaders. Unused slots sample a white texel.
 
 | `ShaderSelection` | Slots | Constants |

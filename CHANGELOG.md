@@ -16,6 +16,13 @@ The format is based on Keep a Changelog, and the project follows semantic versio
   without a GPU. No public header or class layout changed (ABI-compatible).
 - Not yet built or run on a Mac: app bundling, MoltenVK packaging and Retina scaling remain to be verified there.
 
+### 3.9: twelve material texture slots
+- `MaterialDescription::textures` has 12 entries (was 10): bindings 10 and 11 of descriptor set 1 are available to `CustomTextured` shaders and
+  unset slots still read a white texel. For shaders that need more maps than ten (physically based shading with extension maps). The built-in
+  shaders are unchanged (`TerrainSplat` still uses slots 0-9).
+- `MaterialDescription` is two handles larger: applications built against an older header must be rebuilt. The descriptor set layout and pool
+  size follow the new count (`kMaterialTextureSlots`).
+
 ### 3.8: post-processing chain
 - `VkApp::setPostProcess(PostProcessChain)` / `clearPostProcess()` / `postProcessActive()` (`PostProcess.h`, documented in `docs/post_processing.md`): the scene
   is drawn into a floating-point (RGBA16F) colour target with its depth buffer kept readable, then a chain of full-screen passes with application

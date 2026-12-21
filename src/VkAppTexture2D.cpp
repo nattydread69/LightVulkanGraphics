@@ -59,7 +59,7 @@ struct AppTexture2D
 	Texture2DHandle white;
 };
 
-constexpr std::uint32_t kMaterialTextureSlots = 10;
+constexpr std::uint32_t kMaterialTextureSlots = 12;
 constexpr std::uint32_t kMaxMaterialSets = 1024;
 
 std::mutex& texture2DMutex()
