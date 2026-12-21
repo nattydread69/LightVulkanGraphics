@@ -16,6 +16,7 @@
 // You should have received a copy of the GNU Lesser General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+#include "VkAppPostProcess.h"
 #include "VkApp.h"
 #include "VkAppValidation.h"
 #include "VkAppQueueSelection.h"
@@ -412,6 +413,7 @@ namespace lightGraphics
 	{
 		cleanup();
 		detail::forgetCaptureState(this);
+		detail::forgetPostState(this);
 		detail::forgetVolumeStyles(this);
 		detail::forgetAppExtras(this);
 	}
@@ -3549,9 +3551,16 @@ namespace lightGraphics
 			// Nothing in the scene to draw -- but the GUI still has to be recorded, or
 			// it would vanish exactly when the 3D scene is empty.
 #ifdef LVG_WITH_UI
-			recordUi(cmd);
+			if (!postProcessActive())
+			{
+				recordUi(cmd);
+			}
 #endif
 			vkCmdEndRenderPass(cmd);
+			if (postProcessActive())
+			{
+				recordPostProcess(cmd, imageIndex); // the GUI is drawn inside its last pass
+			}
 			recordFrameCapture(cmd, imageIndex);
 			if (vkEndCommandBuffer(cmd) != VK_SUCCESS)
 			{
@@ -4284,10 +4293,17 @@ namespace lightGraphics
 		// before it ends -- opening a second pass would cost a full attachment
 		// load/store on tiled GPUs for nothing.
 #ifdef LVG_WITH_UI
-		recordUi(cmd);
+		if (!postProcessActive())
+		{
+			recordUi(cmd);
+		}
 #endif
 
 		vkCmdEndRenderPass(cmd);
+		if (postProcessActive())
+		{
+			recordPostProcess(cmd, imageIndex); // the GUI is drawn inside its last pass
+		}
 		// A pending requestFrameCapture() reads this image back after the pass.
 		recordFrameCapture(cmd, imageIndex);
 

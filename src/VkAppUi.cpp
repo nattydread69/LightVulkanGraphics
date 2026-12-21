@@ -159,7 +159,7 @@ namespace lightGraphics
 		rendererInfo.physicalDevice = physicalDevice_;
 		rendererInfo.commandPool = commandPool_;
 		rendererInfo.graphicsQueue = graphicsQueue_;
-		rendererInfo.renderPass = renderPass_;
+		rendererInfo.renderPass = uiRenderPass();
 		rendererInfo.subpass = 0;
 		// The scene pass has no MSAA (every attachment and pipeline in this project is
 		// VK_SAMPLE_COUNT_1_BIT); the UI pipeline must match whatever it is.

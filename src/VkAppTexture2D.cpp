@@ -656,3 +656,23 @@ void VkApp::destroyTexture2DResources()
 }
 
 }
+
+namespace lightGraphics
+{
+
+// 3.8: the view and sampler of a live texture, for the post-process chain's Texture inputs.
+bool VkApp::texture2DBinding(Texture2DHandle handle, VkImageView& view, VkSampler& sampler)
+{
+	std::lock_guard<std::mutex> lock(texture2DMutex());
+	AppTexture2D& table = tableFor(this);
+	if (handle.index >= table.textures.size() || !table.textures[handle.index].alive ||
+		table.textures[handle.index].generation != handle.generation)
+	{
+		return false;
+	}
+	view = table.textures[handle.index].view;
+	sampler = table.textures[handle.index].sampler;
+	return true;
+}
+
+}

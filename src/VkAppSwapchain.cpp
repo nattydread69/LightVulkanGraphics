@@ -16,6 +16,7 @@
 // You should have received a copy of the GNU Lesser General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+#include "VkAppPostProcess.h"
 #include "VkApp.h"
 #include "VkAppFramePacing.h"
 #include "VkAppFrameSync.h"
@@ -119,7 +120,9 @@ namespace lightGraphics
 		createRenderPass();
 		createGraphicsPipeline();
 		createDepthResources();
+		createPostSceneTargets();
 		createFramebuffers();
+		createPostPasses();
 		createUniformBuffers();
 		createDescriptorPool();
 		createDescriptorSets();
@@ -131,7 +134,7 @@ namespace lightGraphics
 		// invalidates every pipeline built against it -- including the UI's.
 		if (uiRenderer_)
 		{
-			uiRenderer_->onRenderPassRecreated(renderPass_);
+			uiRenderer_->onRenderPassRecreated(uiRenderPass());
 		}
 #endif
 	}
@@ -144,6 +147,8 @@ namespace lightGraphics
 		capture.probeBuffers.clear();
 		capture.presentProbe = detail::PresentProbe::Off;
 		capture.probeExtent = {};
+
+		destroyPostResources();
 
 		// Depth
 		if (depthImageView_ != VK_NULL_HANDLE)
@@ -514,23 +519,26 @@ namespace lightGraphics
 
 	void VkApp::createRenderPass()
 	{
+		// 3.8: with a post-process chain the scene is drawn into a floating-point target that the chain samples (its depth too);
+		// the swapchain image is then written by the chain's last pass (VkAppPostProcess.cpp).
+		const bool post = postProcessActive();
 		VkAttachmentDescription color{};
-		color.format = swapChainImageFormat_;
+		color.format = post ? VK_FORMAT_R16G16B16A16_SFLOAT : swapChainImageFormat_;
 		color.samples = VK_SAMPLE_COUNT_1_BIT;
 		color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
 		color.storeOp= VK_ATTACHMENT_STORE_OP_STORE;
 		color.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-		color.finalLayout   = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+		color.finalLayout   = post ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 
 		VkAttachmentDescription depth{};
 		depth.format = findDepthFormat();
 		depth.samples = VK_SAMPLE_COUNT_1_BIT;
 		depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-		depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+		depth.storeOp = post ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
 		depth.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 		depth.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
 		depth.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-		depth.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+		depth.finalLayout = post ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 
 		VkAttachmentReference colorRef{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
 		VkAttachmentReference depthRef{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
@@ -553,7 +561,8 @@ namespace lightGraphics
 		dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
 		dependency.dstSubpass = 0;
 		dependency.srcStageMask =
-			VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+			VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
+			(post ? static_cast<VkPipelineStageFlags>(VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT) : 0u); // the previous frame's post-process passes still read the targets
 		dependency.dstStageMask =
 			VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
 		dependency.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
@@ -569,9 +578,15 @@ namespace lightGraphics
 		endDependency.srcSubpass = 0;
 		endDependency.dstSubpass = VK_SUBPASS_EXTERNAL;
 		endDependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-		endDependency.dstStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT;
+		endDependency.dstStageMask = post ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT;
 		endDependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-		endDependency.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+		endDependency.dstAccessMask = post ? VK_ACCESS_SHADER_READ_BIT : VK_ACCESS_TRANSFER_READ_BIT;
+		if (post)
+		{
+			// The chain samples the colour target and the depth buffer.
+			endDependency.srcStageMask |= VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+			endDependency.srcAccessMask |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+		}
 		const std::array<VkSubpassDependency, 2> dependencies{dependency, endDependency};
 
 		VkAttachmentDescription attachments[] = {color, depth};
@@ -627,7 +642,8 @@ namespace lightGraphics
 			swapChainExtent_.height,
 			depthFormat,
 			VK_IMAGE_TILING_OPTIMAL,
-			VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+			VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+				(postProcessActive() ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_SAMPLED_BIT) : 0u),
 			VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
 			depthImage_,
 			depthImageMemory_,
@@ -845,9 +861,11 @@ namespace lightGraphics
 		logMessage(LogLevel::Debug,
 		           "Creating framebuffers for " + std::to_string(swapChainImageViews_.size()) +
 		           " swapchain views");
+		// With a post-process chain every swapchain image's scene framebuffer shares the one scene colour target.
+		const detail::PostState& post = detail::postState(this);
 		for (auto view : swapChainImageViews_)
 		{
-			VkImageView atts[] = { view, depthImageView_ };
+			VkImageView atts[] = { postProcessActive() ? post.scene.view : view, depthImageView_ };
 			VkFramebufferCreateInfo fbi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
 			fbi.renderPass = renderPass_;
 			fbi.attachmentCount=2; fbi.pAttachments=atts;

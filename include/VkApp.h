@@ -21,6 +21,7 @@
 #include "Camera.h"
 #include "Frustum.h"
 #include "Light.h"
+#include "PostProcess.h"
 #include "VolumeRendering.h"
 #include "pObject.h"
 
@@ -614,6 +615,17 @@ namespace lightGraphics
 		void updateTexture2D(Texture2DHandle handle, const Texture2DMipChain& mips);
 		// Frees it once the GPU is done with it. Destroy materials that use it first.
 		void destroyTexture2D(Texture2DHandle handle);
+
+		// ==================== POST-PROCESSING (3.8) ====================
+		// Installs a post-process chain (see PostProcess.h): the scene is drawn into a floating-point target and every pass of the
+		// chain runs a full-screen fragment shader, the last one writing the swapchain image, with the GUI drawn on top. Rebuilds the
+		// swapchain-sized resources and the pipelines (like a window resize), so call it between frames, not every frame. Throws
+		// std::invalid_argument for a chain validatePostProcessChain() rejects and std::runtime_error if the device cannot sample its
+		// depth format. Textures named by the chain must outlive it.
+		void setPostProcess(const PostProcessChain& chain);
+		// Back to drawing the scene straight into the swapchain image.
+		void clearPostProcess();
+		bool postProcessActive() const;
 
 		// ==================== COMPUTE (3.4) ====================
 		// A small synchronous compute API for tools and simulations: storage buffers, kernels, and one blocking submission.
@@ -1463,6 +1475,13 @@ namespace lightGraphics
 		void createCommandPool();
 		void createDepthResources();
 		void createShadowResources();
+		// Post-processing (VkAppPostProcess.cpp): the scene colour target before the framebuffers, the passes after them.
+		void createPostSceneTargets();
+		void createPostPasses();
+		void destroyPostResources();
+		void recordPostProcess(VkCommandBuffer cmd, uint32_t imageIndex);
+		VkRenderPass uiRenderPass() const;
+		bool texture2DBinding(Texture2DHandle handle, VkImageView& view, VkSampler& sampler);
 		void createFramebuffers();
 		void createUniformBuffers();
 		void createDescriptorPool();

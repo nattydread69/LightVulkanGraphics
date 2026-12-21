@@ -1589,6 +1589,45 @@ namespace
 	//    FBXLoader::buildBoneHierarchy) must not introduce a self-parenting cycle.
 	//  - Per-vertex bone weight normalization (FBXLoader::processBones) must keep
 	//    every weighted vertex's four weights summing to ~1.0.
+	// 3.8: the rules a post-process chain must meet, checked without a device.
+	void testPostProcessChainValidation()
+	{
+		using namespace lightGraphics;
+		PostProcessChain chain;
+		require(!validatePostProcessChain(chain).empty(), "an empty chain is refused");
+		PostProcessPass blur;
+		blur.fragmentShader = "blur.frag.spv";
+		blur.scale = 0.5f;
+		blur.inputs = {{PostInputKind::SceneColor, 0, {}}};
+		PostProcessPass last;
+		last.fragmentShader = "last.frag.spv";
+		last.inputs = {{PostInputKind::SceneColor, 0, {}}, {PostInputKind::SceneDepth, 0, {}}, {PostInputKind::PassOutput, 0, {}}};
+		chain.passes = {blur, last};
+		require(validatePostProcessChain(chain).empty(), "a scene pass followed by a pass reading it is accepted");
+
+		PostProcessChain bad = chain;
+		bad.passes[1].inputs[2].pass = 1; // reads itself
+		require(!validatePostProcessChain(bad).empty(), "a pass cannot read its own output or a later one");
+		bad = chain;
+		bad.passes[0].scale = 0.01f;
+		require(!validatePostProcessChain(bad).empty(), "a scale below 1/16 is refused");
+		bad = chain;
+		bad.passes[1].scale = 7.0f; // ignored for the last pass
+		require(validatePostProcessChain(bad).empty(), "the last pass's scale is ignored");
+		bad = chain;
+		bad.passes[0].fragmentShader.clear();
+		require(!validatePostProcessChain(bad).empty(), "a pass needs a shader");
+		bad = chain;
+		bad.passes[0].inputs.push_back({PostInputKind::Texture, 0, {}});
+		require(!validatePostProcessChain(bad).empty(), "a texture input needs a texture");
+		bad = chain;
+		bad.passes[0].inputs.assign(kMaxPostInputs + 1, {PostInputKind::SceneColor, 0, {}});
+		require(!validatePostProcessChain(bad).empty(), "too many inputs are refused");
+		bad = chain;
+		bad.passes.assign(kMaxPostProcessPasses + 1, blur);
+		require(!validatePostProcessChain(bad).empty(), "too many passes are refused");
+	}
+
 	void testFBXLoaderWorkerAssetInvariants()
 	{
 #ifdef LVG_SOURCE_DIR
@@ -1685,6 +1724,7 @@ int main()
 		testFBXLoaderRejectsMalformedFile();
 		testFBXLoaderRejectsTruncatedFile();
 		testFBXLoaderWorkerAssetInvariants();
+		testPostProcessChainValidation();
 	}
 	catch (const std::exception& error)
 	{

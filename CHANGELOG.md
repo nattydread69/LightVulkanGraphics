@@ -16,6 +16,21 @@ The format is based on Keep a Changelog, and the project follows semantic versio
   without a GPU. No public header or class layout changed (ABI-compatible).
 - Not yet built or run on a Mac: app bundling, MoltenVK packaging and Retina scaling remain to be verified there.
 
+### 3.8: post-processing chain
+- `VkApp::setPostProcess(PostProcessChain)` / `clearPostProcess()` / `postProcessActive()` (`PostProcess.h`, documented in `docs/post_processing.md`): the scene
+  is drawn into a floating-point (RGBA16F) colour target with its depth buffer kept readable, then a chain of full-screen passes with application
+  fragment shaders turns it into the swapchain image. A pass reads the scene colour, the scene depth (nearest filtered), the output of any earlier
+  pass (each at its own `scale` of the swapchain size) and application textures; the last pass writes the swapchain and the GUI is drawn on top of
+  it. Built-in vertex shader `fullscreen.vert`. Tone mapping, bloom, ambient occlusion from depth and colour grading are therefore ordinary
+  shaders in the application. `validatePostProcessChain()` checks a chain without a device.
+- Without a chain nothing changes: the same render pass, framebuffers and pipelines as before. Installing or removing one rebuilds the
+  swapchain-sized resources and pipelines like a resize (do it between frames). A device that cannot sample its depth format or render RGBA16F is
+  reported by `std::runtime_error` from `setPostProcess`.
+- Internal: the scene render pass takes an RGBA16F colour attachment and a stored, shader-readable depth attachment when a chain is installed
+  (`createRenderPass`), the depth image gets `VK_IMAGE_USAGE_SAMPLED_BIT`, the GUI renderer is built against the chain's last pass
+  (`uiRenderPass()`), and `VkAppTexture2D.cpp` gained `texture2DBinding()`. Tests: `validatePostProcessChain` in `test_core_types`; the Vulkan side is exercised
+  by SoundMaterials' click-through test, there is no stand-alone Vulkan integration test yet.
+
 ### 3.7: static meshes can cast shadows; custom shaders can read the lights and shadow maps
 - `DrawOptions::castsShadow` (default `false`, so nothing changes for existing code): a `drawMesh` mesh with it set is also rendered into the
   shadow maps of the shadow-casting directional and spot lights, in the same depth-only pass as the shape objects
