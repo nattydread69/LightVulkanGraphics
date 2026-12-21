@@ -1626,6 +1626,23 @@ namespace
 		bad = chain;
 		bad.passes.assign(kMaxPostProcessPasses + 1, blur);
 		require(!validatePostProcessChain(bad).empty(), "too many passes are refused");
+
+		// 3.10: history. A pass that keeps it may be read back as PassHistory by any pass (itself, earlier or later); others may not.
+		PostProcessChain temporal = chain;
+		temporal.passes[0].keepHistory = true;
+		temporal.passes[0].inputs.push_back({PostInputKind::PassHistory, 0, {}}); // reads its own previous frame
+		require(validatePostProcessChain(temporal).empty(), "a pass may read its own history");
+		temporal.passes[1].inputs.push_back({PostInputKind::PassHistory, 0, {}});
+		require(validatePostProcessChain(temporal).empty(), "a later pass may read the history of an earlier one");
+		bad = temporal;
+		bad.passes[0].keepHistory = false;
+		require(!validatePostProcessChain(bad).empty(), "history of a pass that does not keep it is refused");
+		bad = temporal;
+		bad.passes[1].keepHistory = true;
+		require(!validatePostProcessChain(bad).empty(), "the last pass writes the swapchain and cannot keep history");
+		bad = temporal;
+		bad.passes[1].inputs.push_back({PostInputKind::PassHistory, 5, {}});
+		require(!validatePostProcessChain(bad).empty(), "history of a pass that does not exist is refused");
 	}
 
 	void testFBXLoaderWorkerAssetInvariants()

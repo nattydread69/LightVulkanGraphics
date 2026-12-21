@@ -43,7 +43,16 @@ app.clearPostProcess();         // back to drawing straight into the swapchain
 * Frame capture (`requestFrameCapture`) reads the swapchain image after the last pass, so it shows the final picture.
 * The window is resized like before: the targets follow the swapchain.
 
+## History (3.10)
+
+A pass with `keepHistory = true` is drawn into one of two targets that swap every frame. `PostInputKind::PassHistory` (with `pass` naming it) reads
+what that pass drew the frame before, with linear filtering; any pass may read it, including the pass itself (the usual temporal anti-aliasing
+resolve: scene colour, scene depth and its own history in, the resolved image out). The history is transparent black (all zero, so alpha 0 means
+"no history") before the first frame and after the swapchain or the chain is recreated, and the first frame's history input is valid memory in
+the right layout. The last pass cannot keep history. `VkApp::postProcessFrame()` is the number of frames the chain has drawn: an application
+that stores the previous camera for reprojection advances it when this number has changed since it last looked.
+
 ## Not provided
 
-MSAA of the scene target, a depth pre-pass, motion vectors, compute passes and passes that write to an application texture. Passes are
+MSAA of the scene target, a depth pre-pass, motion vectors (reproject from the depth with the previous camera, as the SoundMaterials TAA does), compute passes and passes that write to an application texture. Passes are
 one-to-one fragment shaders with a single colour output.

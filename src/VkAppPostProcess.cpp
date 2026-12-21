@@ -79,6 +79,11 @@ bool VkApp::postProcessActive() const
 	return state.requested && !state.chain.passes.empty();
 }
 
+std::uint64_t VkApp::postProcessFrame() const
+{
+	return detail::postState(this).frame;
+}
+
 VkRenderPass VkApp::uiRenderPass() const
 {
 	const detail::PostState& state = detail::postState(this);
@@ -168,6 +173,8 @@ void VkApp::createPostPasses()
 	}
 	detail::PostState& state = detail::postState(this);
 	const std::vector<PostProcessPass>& passes = state.chain.passes;
+	state.frame = 0;
+	state.anyHistory = std::any_of(passes.begin(), passes.end(), [](const PostProcessPass& p) { return p.keepHistory; });
 
 	// Render passes: intermediate targets are read by later passes; the final pass presents (and takes the GUI).
 	auto makePass = [&](VkFormat format, VkImageLayout finalLayout, bool toTransfer) {
@@ -250,38 +257,74 @@ void VkApp::createPostPasses()
 	{
 		totalInputs += static_cast<std::uint32_t>(pass.inputs.size());
 	}
-	VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, std::max(1u, totalInputs)};
+	const std::uint32_t copies = state.anyHistory ? 2u : 1u; // one descriptor set per frame parity when targets swap
+	VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, std::max(1u, totalInputs * copies)};
 	VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-	poolInfo.maxSets = static_cast<std::uint32_t>(passes.size());
+	poolInfo.maxSets = static_cast<std::uint32_t>(passes.size()) * copies;
 	poolInfo.poolSizeCount = 1;
 	poolInfo.pPoolSizes = &poolSize;
 	check(vkCreateDescriptorPool(device_, &poolInfo, nullptr, &state.pool), "post-process: vkCreateDescriptorPool");
 
 	const std::vector<char> vertexCode = readFile(findShaderPath("fullscreen.vert.spv"));
 	state.passes.assign(passes.size(), {});
+	// The targets of every pass first: a pass may read the history of a later one.
 	for (std::size_t i = 0; i < passes.size(); ++i)
 	{
 		const PostProcessPass& pass = passes[i];
 		detail::PostPassGpu& gpu = state.passes[i];
 		const bool last = i + 1 == passes.size();
-
 		if (!last)
 		{
-			gpu.target.width = std::max(1u, static_cast<std::uint32_t>(static_cast<float>(swapChainExtent_.width) * pass.scale));
-			gpu.target.height = std::max(1u, static_cast<std::uint32_t>(static_cast<float>(swapChainExtent_.height) * pass.scale));
-			createImage(gpu.target.width, gpu.target.height, kPostFormat, VK_IMAGE_TILING_OPTIMAL,
-				VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-				gpu.target.image, gpu.target.memory);
-			gpu.target.view = createImageView(gpu.target.image, kPostFormat, VK_IMAGE_ASPECT_COLOR_BIT);
-			VkFramebufferCreateInfo fbInfo{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-			fbInfo.renderPass = state.intermediatePass;
-			fbInfo.attachmentCount = 1;
-			fbInfo.pAttachments = &gpu.target.view;
-			fbInfo.width = gpu.target.width;
-			fbInfo.height = gpu.target.height;
-			fbInfo.layers = 1;
-			check(vkCreateFramebuffer(device_, &fbInfo, nullptr, &gpu.target.framebuffer), "post-process: vkCreateFramebuffer");
+			auto makeTarget = [&](detail::PostTarget& target) {
+				target.width = std::max(1u, static_cast<std::uint32_t>(static_cast<float>(swapChainExtent_.width) * pass.scale));
+				target.height = std::max(1u, static_cast<std::uint32_t>(static_cast<float>(swapChainExtent_.height) * pass.scale));
+				createImage(target.width, target.height, kPostFormat, VK_IMAGE_TILING_OPTIMAL,
+					VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+					target.image, target.memory);
+				target.view = createImageView(target.image, kPostFormat, VK_IMAGE_ASPECT_COLOR_BIT);
+				VkFramebufferCreateInfo fbInfo{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+				fbInfo.renderPass = state.intermediatePass;
+				fbInfo.attachmentCount = 1;
+				fbInfo.pAttachments = &target.view;
+				fbInfo.width = target.width;
+				fbInfo.height = target.height;
+				fbInfo.layers = 1;
+				check(vkCreateFramebuffer(device_, &fbInfo, nullptr, &target.framebuffer), "post-process: vkCreateFramebuffer");
+			};
+			makeTarget(gpu.target);
+			if (pass.keepHistory)
+			{
+				makeTarget(gpu.historyTarget);
+				// The history is read before it is ever written: both targets start as transparent black in the layout the passes expect.
+				VkCommandBuffer cmd = beginSingleTimeCommands();
+				for (detail::PostTarget* target : {&gpu.target, &gpu.historyTarget})
+				{
+					VkImageMemoryBarrier toClear{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+					toClear.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+					toClear.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+					toClear.srcQueueFamilyIndex = toClear.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+					toClear.image = target->image;
+					toClear.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+					toClear.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+					vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toClear);
+					const VkClearColorValue zero{};
+					vkCmdClearColorImage(cmd, target->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &toClear.subresourceRange);
+					VkImageMemoryBarrier toRead = toClear;
+					toRead.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+					toRead.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+					toRead.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+					toRead.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+					vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toRead);
+				}
+				endSingleTimeCommands(cmd);
+			}
 		}
+	}
+	for (std::size_t i = 0; i < passes.size(); ++i)
+	{
+		const PostProcessPass& pass = passes[i];
+		detail::PostPassGpu& gpu = state.passes[i];
+		const bool last = i + 1 == passes.size();
 
 		// Descriptor set 0: the inputs.
 		std::vector<VkDescriptorSetLayoutBinding> bindings(pass.inputs.size());
@@ -296,53 +339,73 @@ void VkApp::createPostPasses()
 		layoutInfo.bindingCount = static_cast<std::uint32_t>(bindings.size());
 		layoutInfo.pBindings = bindings.data();
 		check(vkCreateDescriptorSetLayout(device_, &layoutInfo, nullptr, &gpu.setLayout), "post-process: vkCreateDescriptorSetLayout");
-		VkDescriptorSetAllocateInfo allocInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-		allocInfo.descriptorPool = state.pool;
-		allocInfo.descriptorSetCount = 1;
-		allocInfo.pSetLayouts = &gpu.setLayout;
-		check(vkAllocateDescriptorSets(device_, &allocInfo, &gpu.set), "post-process: vkAllocateDescriptorSets");
-
-		std::vector<VkDescriptorImageInfo> images(pass.inputs.size());
-		for (std::size_t b = 0; b < images.size(); ++b)
-		{
-			const PostInput& input = pass.inputs[b];
-			switch (input.kind)
+		// One set per frame parity when targets swap: even frames write `target` and read the history from `historyTarget`, odd frames the other way.
+		auto fillSet = [&](VkDescriptorSet& set, std::uint32_t parity) {
+			VkDescriptorSetAllocateInfo allocInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+			allocInfo.descriptorPool = state.pool;
+			allocInfo.descriptorSetCount = 1;
+			allocInfo.pSetLayouts = &gpu.setLayout;
+			check(vkAllocateDescriptorSets(device_, &allocInfo, &set), "post-process: vkAllocateDescriptorSets");
+			// The target a pass writes in a frame of this parity, or (previous) the one it wrote the frame before.
+			auto viewOf = [&](std::uint32_t index, bool previous) {
+				const detail::PostPassGpu& g = state.passes[index];
+				const bool second = (parity != 0) != previous;
+				return second && passes[index].keepHistory ? g.historyTarget.view : g.target.view;
+			};
+			std::vector<VkDescriptorImageInfo> images(pass.inputs.size());
+			for (std::size_t b = 0; b < images.size(); ++b)
 			{
-			case PostInputKind::SceneColor:
-				images[b] = {state.linear, state.scene.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-				break;
-			case PostInputKind::SceneDepth:
-				images[b] = {state.nearest, state.depthView, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-				break;
-			case PostInputKind::PassOutput:
-				images[b] = {state.linear, state.passes[input.pass].target.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-				break;
-			case PostInputKind::Texture:
-			{
-				VkImageView view = VK_NULL_HANDLE;
-				VkSampler sampler = VK_NULL_HANDLE;
-				if (!texture2DBinding(input.texture, view, sampler))
+				const PostInput& input = pass.inputs[b];
+				switch (input.kind)
 				{
-					throw std::invalid_argument("a post-process texture input is not a live texture");
+				case PostInputKind::SceneColor:
+					images[b] = {state.linear, state.scene.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+					break;
+				case PostInputKind::SceneDepth:
+					images[b] = {state.nearest, state.depthView, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+					break;
+				case PostInputKind::PassOutput:
+					images[b] = {state.linear, viewOf(input.pass, false), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+					break;
+				case PostInputKind::PassHistory:
+					images[b] = {state.linear, viewOf(input.pass, true), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+					break;
+				case PostInputKind::Texture:
+				{
+					VkImageView view = VK_NULL_HANDLE;
+					VkSampler sampler = VK_NULL_HANDLE;
+					if (!texture2DBinding(input.texture, view, sampler))
+					{
+						throw std::invalid_argument("a post-process texture input is not a live texture");
+					}
+					images[b] = {sampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+					break;
 				}
-				images[b] = {sampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-				break;
+				}
 			}
+			std::vector<VkWriteDescriptorSet> writes(images.size());
+			for (std::size_t b = 0; b < writes.size(); ++b)
+			{
+				writes[b] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+				writes[b].dstSet = set;
+				writes[b].dstBinding = static_cast<std::uint32_t>(b);
+				writes[b].descriptorCount = 1;
+				writes[b].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+				writes[b].pImageInfo = &images[b];
 			}
-		}
-		std::vector<VkWriteDescriptorSet> writes(images.size());
-		for (std::size_t b = 0; b < writes.size(); ++b)
+			if (!writes.empty())
+			{
+				vkUpdateDescriptorSets(device_, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
+			}
+		};
+		fillSet(gpu.set, 0);
+		if (state.anyHistory)
 		{
-			writes[b] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-			writes[b].dstSet = gpu.set;
-			writes[b].dstBinding = static_cast<std::uint32_t>(b);
-			writes[b].descriptorCount = 1;
-			writes[b].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-			writes[b].pImageInfo = &images[b];
+			fillSet(gpu.altSet, 1);
 		}
-		if (!writes.empty())
+		else
 		{
-			vkUpdateDescriptorSets(device_, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
+			gpu.altSet = gpu.set;
 		}
 
 		VkPipelineLayoutCreateInfo plInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -437,6 +500,7 @@ void VkApp::destroyPostResources()
 		if (pass.pipelineLayout != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, pass.pipelineLayout, nullptr);
 		if (pass.setLayout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device_, pass.setLayout, nullptr);
 		destroyTarget(pass.target);
+		destroyTarget(pass.historyTarget);
 	}
 	state.passes.clear();
 	if (state.pool != VK_NULL_HANDLE) vkDestroyDescriptorPool(device_, state.pool, nullptr);
@@ -471,7 +535,9 @@ void VkApp::recordPostProcess(VkCommandBuffer cmd, uint32_t imageIndex)
 		const bool last = i + 1 == state.passes.size();
 		VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
 		begin.renderPass = last ? state.finalPass : state.intermediatePass;
-		begin.framebuffer = last ? state.finalFramebuffers[imageIndex] : pass.target.framebuffer;
+		const bool odd = (state.frame & 1) != 0;
+		const detail::PostTarget& written = (odd && state.chain.passes[i].keepHistory) ? pass.historyTarget : pass.target;
+		begin.framebuffer = last ? state.finalFramebuffers[imageIndex] : written.framebuffer;
 		const std::uint32_t w = last ? swapChainExtent_.width : pass.target.width;
 		const std::uint32_t h = last ? swapChainExtent_.height : pass.target.height;
 		begin.renderArea = {{0, 0}, {w, h}};
@@ -481,7 +547,7 @@ void VkApp::recordPostProcess(VkCommandBuffer cmd, uint32_t imageIndex)
 		vkCmdSetViewport(cmd, 0, 1, &viewport);
 		vkCmdSetScissor(cmd, 0, 1, &scissor);
 		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pass.pipeline);
-		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pass.pipelineLayout, 0, 1, &pass.set, 0, nullptr);
+		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pass.pipelineLayout, 0, 1, odd ? &pass.altSet : &pass.set, 0, nullptr);
 		vkCmdDraw(cmd, 3, 1, 0, 0);
 		if (last)
 		{
@@ -491,6 +557,7 @@ void VkApp::recordPostProcess(VkCommandBuffer cmd, uint32_t imageIndex)
 		}
 		vkCmdEndRenderPass(cmd);
 	}
+	++state.frame;
 }
 
 } // namespace lightGraphics

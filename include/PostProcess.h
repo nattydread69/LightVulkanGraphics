@@ -45,6 +45,10 @@ enum class PostInputKind
 	SceneDepth,
 	// The output of an earlier pass of the chain (`pass`, which must be smaller than this pass's index): RGBA16F, linear filtering.
 	PassOutput,
+	// 3.10: the output of pass `pass` as it was the previous frame (history for temporal anti-aliasing and other accumulation). That pass
+	// must have `keepHistory`; it may be this pass, a later one or an earlier one. Before the first frame, after the swapchain is
+	// recreated and after the chain is replaced, the history is transparent black (RGBA 0, so alpha 0 marks "no history").
+	PassHistory,
 	// An application texture from createTexture2D (sampled with that texture's own filter and addressing). It must stay alive while
 	// the chain is installed. Use RGBA32_SFLOAT textures with Nearest filtering for tables read with texelFetch.
 	Texture
@@ -64,6 +68,9 @@ struct PostProcessPass
 	// Size of this pass's output target relative to the swapchain (0.0625..1, for example 0.5 for a half-resolution blur). Ignored for
 	// the last pass, which always writes the swapchain image.
 	float scale = 1.0f;
+	// 3.10: keep this pass's output of the previous frame readable as PostInputKind::PassHistory (the pass gets two targets that swap every
+	// frame). Not allowed on the last pass, which writes the swapchain.
+	bool keepHistory = false;
 	// At most kMaxPostInputs inputs.
 	std::vector<PostInput> inputs;
 };
@@ -100,6 +107,10 @@ inline std::string validatePostProcessChain(const PostProcessChain& chain)
 		{
 			return name + " has more than " + std::to_string(kMaxPostInputs) + " inputs";
 		}
+		if (pass.keepHistory && i + 1 == chain.passes.size())
+		{
+			return name + " keeps history but is the last pass, which writes the swapchain";
+		}
 		if (i + 1 < chain.passes.size() && !(pass.scale >= 0.0625f && pass.scale <= 1.0f))
 		{
 			return name + " has a scale outside 0.0625..1";
@@ -109,6 +120,10 @@ inline std::string validatePostProcessChain(const PostProcessChain& chain)
 			if (input.kind == PostInputKind::PassOutput && input.pass >= i)
 			{
 				return name + " reads the output of a pass that does not come before it";
+			}
+			if (input.kind == PostInputKind::PassHistory && (input.pass >= chain.passes.size() || !chain.passes[input.pass].keepHistory))
+			{
+				return name + " reads the history of a pass that does not keep it";
 			}
 			if (input.kind == PostInputKind::Texture && !input.texture.isValid())
 			{

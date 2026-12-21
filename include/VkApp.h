@@ -626,6 +626,10 @@ namespace lightGraphics
 		// Back to drawing the scene straight into the swapchain image.
 		void clearPostProcess();
 		bool postProcessActive() const;
+		// 3.10: how many frames the installed chain has drawn since it was installed or the swapchain was recreated (the history of a
+		// keepHistory pass is valid when this is above 0). It counts frames recorded, so an application that changes what it draws from frame
+		// to frame can tell a new frame from a repeated update.
+		std::uint64_t postProcessFrame() const;
 
 		// ==================== COMPUTE (3.4) ====================
 		// A small synchronous compute API for tools and simulations: storage buffers, kernels, and one blocking submission.

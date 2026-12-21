@@ -47,8 +47,10 @@ struct PostPassGpu
 	VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
 	VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
 	VkPipeline pipeline = VK_NULL_HANDLE;
-	VkDescriptorSet set = VK_NULL_HANDLE;
+	VkDescriptorSet set = VK_NULL_HANDLE;    // for even frames
+	VkDescriptorSet altSet = VK_NULL_HANDLE; // for odd frames (the same as `set` unless the chain keeps history)
 	PostTarget target; // unused for the last pass, which draws into the swapchain
+	PostTarget historyTarget; // the other of the two targets of a keepHistory pass (even frames write `target`, odd ones this)
 };
 
 // Per-VkApp post-processing state (a side table, like the frame capture state, so VkApp.h stays small).
@@ -66,6 +68,8 @@ struct PostState
 	VkDescriptorPool pool = VK_NULL_HANDLE;
 	VkSampler linear = VK_NULL_HANDLE;
 	VkSampler nearest = VK_NULL_HANDLE;
+	bool anyHistory = false;
+	std::uint64_t frame = 0; // frames recorded since the resources were made
 };
 
 PostState& postState(const VkApp* app);

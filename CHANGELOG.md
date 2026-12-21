@@ -16,11 +16,18 @@ The format is based on Keep a Changelog, and the project follows semantic versio
   without a GPU. No public header or class layout changed (ABI-compatible).
 - Not yet built or run on a Mac: app bundling, MoltenVK packaging and Retina scaling remain to be verified there.
 
-### 3.9: twelve material texture slots
-- `MaterialDescription::textures` has 12 entries (was 10): bindings 10 and 11 of descriptor set 1 are available to `CustomTextured` shaders and
+### 3.10: post-process history
+- `PostProcessPass::keepHistory` and `PostInputKind::PassHistory` (`PostProcess.h`, `docs/post_processing.md`): a pass can keep its output of the previous frame
+  as an input of any pass (itself included), for temporal anti-aliasing, accumulation and the like. The pass gets two targets that swap every frame; the
+  history is transparent black (alpha 0) until the first frame has been drawn and after the swapchain or the chain is recreated.
+  `VkApp::postProcessFrame()` counts the frames the chain has drawn, so an application can keep per-frame state (such as the previous camera) in step with it.
+- Not changed for chains without `keepHistory`: same targets, same descriptor sets.
+
+### 3.9: sixteen material texture slots
+- `MaterialDescription::textures` has 16 entries (was 10): bindings 10 to 15 of descriptor set 1 are available to `CustomTextured` shaders and
   unset slots still read a white texel. For shaders that need more maps than ten (physically based shading with extension maps). The built-in
   shaders are unchanged (`TerrainSplat` still uses slots 0-9).
-- `MaterialDescription` is two handles larger: applications built against an older header must be rebuilt. The descriptor set layout and pool
+- `MaterialDescription` is six handles larger: applications built against an older header must be rebuilt. The descriptor set layout and pool
   size follow the new count (`kMaterialTextureSlots`).
 
 ### 3.8: post-processing chain
