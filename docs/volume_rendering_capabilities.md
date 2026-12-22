@@ -18,6 +18,7 @@ doesn't yet.
 | Uniform buffer extension points | Partial | Camera UBO and push-constant ABIs are documented; arbitrary UBO allocation is not exposed. |
 | Alpha blending | Available | Standard source-alpha blending is material controlled. |
 | Depth write control | Available | Independent depth test and depth write flags. |
+| Volumes against opaque depth | Available | Volumes below `Overlay` stop at the opaque scene's depth (`setVolumeDepthOcclusion`, on by default). |
 | Transparent sorting | Partial | Opaque and transparent custom passes are separated; transparent meshes retain submission order (no per-fragment or per-draw depth sort). |
 | Offscreen/framebuffer capture | Missing | See `frame_capture_blockers.md`. |
 | Postprocess/fullscreen passes | Missing | No public render-target or subpass abstraction. |

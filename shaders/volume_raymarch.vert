@@ -24,6 +24,11 @@ layout(push_constant) uniform VolumePushConstants
 layout(location = 0) in vec3 inPosition;
 layout(location = 1) in vec3 inTexturePosition;
 layout(location = 0) out vec3 texturePosition;
+// For volumes that stop at solid surfaces: the view-space position and the projection's depth
+// and w rows, to find where along the eye ray a depth-buffer value lies.
+layout(location = 1) out vec3 viewPosition;
+layout(location = 2) flat out vec4 projectionDepthRow;
+layout(location = 3) flat out vec4 projectionWRow;
 
 void main()
 {
@@ -31,6 +36,11 @@ void main()
 		volume.volumeMinimum.xyz,
 		volume.volumeMaximum.xyz,
 		inPosition);
-	gl_Position = camera.projection * camera.view * vec4(worldPosition, 1.0);
+	vec4 view = camera.view * vec4(worldPosition, 1.0);
+	gl_Position = camera.projection * view;
 	texturePosition = inTexturePosition;
+	viewPosition = view.xyz / view.w;
+	mat4 p = camera.projection;
+	projectionDepthRow = vec4(p[0][2], p[1][2], p[2][2], p[3][2]);
+	projectionWRow = vec4(p[0][3], p[1][3], p[2][3], p[3][3]);
 }

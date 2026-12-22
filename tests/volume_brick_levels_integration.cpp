@@ -146,7 +146,7 @@ int main()
 		const BrickedTextureHandle pyramid = app.createBrickedTexture(description, 2);
 		require(app.brickGrid(pyramid) == glm::uvec3(6, 5, 4) && app.brickGrid(pyramid, 1) == glm::uvec3(3, 3, 2), "level grids");
 		bool rejected = false;
-		try { app.isBrickResident(pyramid, 2, {0, 0, 0}); } catch (const std::invalid_argument&) { rejected = true; }
+		try { (void)app.isBrickResident(pyramid, 2, {0, 0, 0}); } catch (const std::invalid_argument&) { rejected = true; }
 		require(rejected, "a level that does not exist is rejected");
 
 		const TransferFunctionHandle transfer = app.createTransferFunction(TransferFunctionPreset::SoftNeutralFog);

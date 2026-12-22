@@ -18,6 +18,7 @@
 
 #include "VkAppPostProcess.h"
 #include "VkApp.h"
+#include "VkAppSceneDepth.h"
 #include "VkAppFramePacing.h"
 #include "VkAppFrameSync.h"
 #include "VkAppShadowSync.h"
@@ -149,6 +150,7 @@ namespace lightGraphics
 		capture.probeExtent = {};
 
 		destroyPostResources();
+		destroySceneDepthResources(false);
 
 		// Depth
 		if (depthImageView_ != VK_NULL_HANDLE)
@@ -549,45 +551,8 @@ namespace lightGraphics
 		sub.pColorAttachments = &colorRef;
 		sub.pDepthStencilAttachment = &depthRef;
 
-		// Order the attachments' load-op clears and layout transitions after what came
-		// before them. Without this the implicit external dependency starts at
-		// TOP_OF_PIPE, so:
-		//  - the swapchain image's transition did not wait for the image-acquired
-		//    semaphore, which drawFrame() waits on at COLOR_ATTACHMENT_OUTPUT (validation:
-		//    SYNC-HAZARD-WRITE-AFTER-READ against vkAcquireNextImageKHR);
-		//  - the depth image, shared by every frame in flight, could be cleared while the
-		//    previous frame's depth tests still ran.
-		VkSubpassDependency dependency{};
-		dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
-		dependency.dstSubpass = 0;
-		dependency.srcStageMask =
-			VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
-			(post ? static_cast<VkPipelineStageFlags>(VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT) : 0u); // the previous frame's post-process passes still read the targets
-		dependency.dstStageMask =
-			VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-		dependency.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-		dependency.dstAccessMask =
-			VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-
-		// And at the end: the colour writes and the final transition to PRESENT_SRC are made
-		// available to the transfer stage, so a frame capture recorded after the pass
-		// (recordFrameCapture()) can chain on them. (The implicit end dependency stops at
-		// BOTTOM_OF_PIPE, which nothing later can chain on.) Presentation itself is ordered
-		// by the render-finished semaphore, whose signal covers the whole command buffer.
-		VkSubpassDependency endDependency{};
-		endDependency.srcSubpass = 0;
-		endDependency.dstSubpass = VK_SUBPASS_EXTERNAL;
-		endDependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-		endDependency.dstStageMask = post ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT;
-		endDependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-		endDependency.dstAccessMask = post ? VK_ACCESS_SHADER_READ_BIT : VK_ACCESS_TRANSFER_READ_BIT;
-		if (post)
-		{
-			// The chain samples the colour target and the depth buffer.
-			endDependency.srcStageMask |= VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-			endDependency.srcAccessMask |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-		}
-		const std::array<VkSubpassDependency, 2> dependencies{dependency, endDependency};
+		// Shared with the split scene passes, which must be identical in this (VkAppSceneDepth.cpp).
+		const std::array<VkSubpassDependency, 2> dependencies = detail::scenePassDependencies(post);
 
 		VkAttachmentDescription attachments[] = {color, depth};
 		VkRenderPassCreateInfo rpci{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
@@ -643,7 +608,9 @@ namespace lightGraphics
 			depthFormat,
 			VK_IMAGE_TILING_OPTIMAL,
 			VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-				(postProcessActive() ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_SAMPLED_BIT) : 0u),
+				(postProcessActive() ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_SAMPLED_BIT) : 0u) |
+				// copied for volumes that stop at solid surfaces (VkAppSceneDepth.cpp)
+				(sceneDepthFormatSupported() ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_TRANSFER_SRC_BIT) : 0u),
 			VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
 			depthImage_,
 			depthImageMemory_,
@@ -665,6 +632,9 @@ namespace lightGraphics
 			VK_IMAGE_LAYOUT_UNDEFINED,
 			VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
 		);
+
+		// After createRenderPass() in both callers: the split scene passes and the depth copy.
+		createSceneDepthResources();
 	}
 
 	void VkApp::createShadowResources()

@@ -45,9 +45,35 @@ description.colorSource = lightGraphics::VolumeColorSource::TextureRgba;
 
 The clip plane is evaluated in world space and retains samples for which `dot(position, normal) <= offset`. The clip box uses normalized texture coordinates. Both can be enabled independently.
 
-Custom mesh shaders receive the camera UBO at set 0, binding 0, a model-matrix vertex push constant, and attributes at locations 0..3. Volume shaders additionally receive set 1 binding 0 as `sampler3D`, binding 1 as the transfer lookup, and the documented built-in volume push block. Arbitrary descriptor and uniform layouts remain outside the public API.
+Custom mesh shaders receive the camera UBO at set 0, binding 0, a model-matrix vertex push constant, and attributes at locations 0..3. Volume shaders additionally receive set 1 binding 0 as `sampler3D`, binding 1 as the transfer lookup, set 2 binding 0 as the scene depth (below), and the documented built-in volume push block. Arbitrary descriptor and uniform layouts remain outside the public API.
 
 The example at `examples/VolumeFogExample` compares a 64-step linear volume with a 256-step exponentially normalized volume, registers two transparent reference rings with sort keys, and orbits the camera.
+
+## Stopping at solid surfaces
+
+A volume stops where it meets the solid scene drawn before it: the ray march ends at the depth of the opaque geometry in each pixel, so
+a mesh inside or behind a fog is covered only by the fog in front of it, and the sample the surface cuts counts for the part in front of
+it (no banding where a surface crosses the fog). This is on by default (`LVG_HAS_VOLUME_DEPTH_OCCLUSION`);
+`app.setVolumeDepthOcclusion(volume, false)` draws a volume over everything its box's front faces pass the depth test for, as every
+volume was drawn before. All render styles stop: the projections and the isosurface take no samples past the surface.
+
+```cpp
+app.drawVolume(volume, {lightGraphics::RenderLayer::Volume, 0.0f}); // stops at the opaque scene
+app.setVolumeDepthOcclusion(volume, false);                          // drawn through it, as before
+bool copies = app.volumeDepthOcclusionSupported();                   // false: no volume stops on this device
+```
+
+* What counts as solid is the depth buffer when the first such volume draws: the shapes, rigged objects and custom meshes of the layers
+  before it (normally `RenderLayer::Opaque`). Meshes drawn after it do not stop it, nor do later volumes (volumes write no depth).
+* Volumes in `RenderLayer::Overlay` and above never stop -- the overlay's depth clear comes first -- and the simple `drawVolume`
+  overload uses `Overlay`. Use the `DrawOptions` overload with `RenderLayer::Volume`.
+* The cost, in frames with such a volume only: the scene pass is ended before the first one, the depth buffer is copied into a sampled
+  image of the same size and format and the pass goes on (two render passes compatible with the scene pass; one depth copy per frame,
+  however many volumes). Frames without one use the scene pass unchanged. A device that cannot copy and sample its depth format draws
+  every volume as if the setting were off.
+* The stop is exact for perspective cameras and volume transforms (`setVolumeTransform` is affine, so the fraction of the eye ray
+  is the same in the volume's own space). `volume_depth_occlusion_integration_test` checks a uniform fog against `1 - exp(-k L)` in
+  front of a square inside it, stretched, and through a post-process chain.
 
 ## Render styles (3.2)
 

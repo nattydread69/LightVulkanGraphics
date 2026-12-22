@@ -30,4 +30,6 @@ The recommended order is:
 
 The simple `drawMesh` overload selects `Opaque` or `Transparent` from material state. For VOL-1 compatibility, the simple `drawVolume` overload retains its old after-transparent behavior by using `Overlay`. Use the `DrawOptions` overload for the recommended `Volume` layer.
 
+Volumes below `Overlay` stop at the opaque scene's depth (`VkApp::setVolumeDepthOcclusion`, on by default; see `volume_rendering.md`), so opaque geometry inside a fog is covered only by the fog in front of it. Transparent geometry is still blended over or under a whole volume by its order.
+
 Multiple volumes are deterministic by layer, key, and submission order. Intersecting volumes and transparent surfaces remain approximate: order-independent transparency and automatic per-frame camera-distance sorting are not implemented.

@@ -53,6 +53,8 @@
 #define LVG_HAS_VOLUME_TRANSFORM 1
 // Bricked textures with several levels of detail (createBrickedTexture(description, levels)).
 #define LVG_HAS_BRICK_LEVELS 1
+// VkApp::setVolumeDepthOcclusion: volumes stop at solid surfaces (on by default).
+#define LVG_HAS_VOLUME_DEPTH_OCCLUSION 1
 
 namespace lightGraphics
 {

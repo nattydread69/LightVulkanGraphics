@@ -1123,6 +1123,24 @@ if (BUILD_TESTING)
 			NAME volume_transform_integration_test
 			COMMAND volume_transform_integration_test
 		)
+		add_executable(volume_depth_occlusion_integration_test
+			tests/volume_depth_occlusion_integration.cpp
+		)
+		lvg_configure_build_tree_example(volume_depth_occlusion_integration_test)
+		target_link_libraries(volume_depth_occlusion_integration_test PRIVATE glfw)
+		set(LVG_TEST_POST_PASSTHROUGH_SPV "${SPV_DIR}/post_passthrough.frag.spv")
+		add_custom_command(
+			OUTPUT ${LVG_TEST_POST_PASSTHROUGH_SPV}
+			COMMAND ${GLSLC} -fshader-stage=frag -o ${LVG_TEST_POST_PASSTHROUGH_SPV} ${PROJECT_SOURCE_DIR}/tests/shaders/post_passthrough.frag
+			DEPENDS ${PROJECT_SOURCE_DIR}/tests/shaders/post_passthrough.frag
+		)
+		add_custom_target(LvgTestPostShaders DEPENDS ${LVG_TEST_POST_PASSTHROUGH_SPV})
+		add_dependencies(volume_depth_occlusion_integration_test LvgTestPostShaders)
+		target_compile_definitions(volume_depth_occlusion_integration_test PRIVATE LVG_TEST_POST_PASSTHROUGH_SPV="${LVG_TEST_POST_PASSTHROUGH_SPV}")
+		add_test(
+			NAME volume_depth_occlusion_integration_test
+			COMMAND volume_depth_occlusion_integration_test
+		)
 		add_executable(volume_brick_levels_integration_test
 			tests/volume_brick_levels_integration.cpp
 		)

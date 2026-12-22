@@ -18,6 +18,7 @@
 
 #include "VkAppPostProcess.h"
 #include "VkApp.h"
+#include "VkAppSceneDepth.h"
 #include "VkAppValidation.h"
 #include "VkAppQueueSelection.h"
 #include "VkAppPortability.h"
@@ -415,6 +416,7 @@ namespace lightGraphics
 		detail::forgetCaptureState(this);
 		detail::forgetPostState(this);
 		detail::forgetVolumeStyles(this);
+		detail::forgetSceneDepth(this);
 		detail::forgetAppExtras(this);
 	}
 
@@ -675,6 +677,7 @@ namespace lightGraphics
 
 		// Tear down swapchain-dependent resources
 		cleanupSwapChain();
+		destroySceneDepthResources(true);
 
 			// Scene resources teardown here
 			destroyCustomResources();
@@ -3469,7 +3472,8 @@ namespace lightGraphics
 
 		VkRenderPassBeginInfo rpBegin{};
 		rpBegin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-		rpBegin.renderPass = renderPass_;
+		// The scene pass, or its first part when a volume stops at solid surfaces (VkAppSceneDepth.cpp).
+		rpBegin.renderPass = beginSceneDepthFrame();
 		rpBegin.framebuffer = swapChainFramebuffers_[imageIndex];
 		rpBegin.renderArea.offset = { 0, 0 };
 		rpBegin.renderArea.extent = swapChainExtent_;
@@ -3556,6 +3560,7 @@ namespace lightGraphics
 				recordUi(cmd);
 			}
 #endif
+			finishSceneDepthFrame(cmd, imageIndex);
 			vkCmdEndRenderPass(cmd);
 			if (postProcessActive())
 			{
@@ -4299,6 +4304,7 @@ namespace lightGraphics
 		}
 #endif
 
+		finishSceneDepthFrame(cmd, imageIndex);
 		vkCmdEndRenderPass(cmd);
 		if (postProcessActive())
 		{

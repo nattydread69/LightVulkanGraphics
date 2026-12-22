@@ -6,12 +6,14 @@ layout(set = 1, binding = 1) uniform sampler2D transferFunction;
 // holds, per level-0 brick, the atlas slot of the finest resident brick covering it in rgb and
 // 255 - its level of detail in alpha (0: nothing resident).
 layout(set = 1, binding = 2) uniform sampler3D brickIndex;
+// The scene depth copied before the volume layer (flag bit 8; VkAppSceneDepth.cpp).
+layout(set = 2, binding = 0) uniform sampler2D sceneDepth;
 
 // Spare components carry the render style (lightVulkanGraphics 3.2) so the block keeps
 // its 128-byte size:
 //   flags.x  bit 0 jitter, 1 early termination, 2 clip plane, 3 clip box,
 //            4 extinction opacity, 5 step normalisation, 6 RGBA texture colour,
-//            7 gradient shading
+//            7 gradient shading, 8 stop at the scene depth (solid surfaces)
 //   flags.y  style: 0 composite, 1 maximum intensity, 2 minimum intensity,
 //            3 isosurface, 4 average (radiograph)
 //   volumeMinimum.w  isovalue (normalised scalar) for the isosurface style
@@ -32,6 +34,9 @@ layout(push_constant) uniform VolumePushConstants
 } volume;
 
 layout(location = 0) in vec3 texturePosition;
+layout(location = 1) in vec3 viewPosition;
+layout(location = 2) flat in vec4 projectionDepthRow;
+layout(location = 3) flat in vec4 projectionWRow;
 layout(location = 0) out vec4 outColor;
 
 const int STYLE_COMPOSITE = 0;
@@ -143,6 +148,33 @@ vec3 shade(vec3 rgb, vec3 gradient, vec3 viewDirection, float strength)
 	return mix(rgb, lit, strength);
 }
 
+// How far the ray may go from texturePosition (in the march's texture-space units) before it
+// meets a solid surface in this pixel; huge when there is none. Points on the eye ray are
+// s * viewPosition (s = 1 here), and their depth is (s a + b) / (s c + e) with the projection's
+// depth row (a, b) and w row (c, e): solved for the stored depth. The volume's own transform is
+// affine, so s measures the same fraction of the ray in its texture space.
+float sceneLimit(vec3 cameraTexture)
+{
+	if (!flagEnabled(8))
+	{
+		return 1.0e30;
+	}
+	float depth = texelFetch(sceneDepth, ivec2(gl_FragCoord.xy), 0).r;
+	if (depth >= 1.0)
+	{
+		return 1.0e30;
+	}
+	float a = dot(projectionDepthRow.xyz, viewPosition), b = projectionDepthRow.w;
+	float c = dot(projectionWRow.xyz, viewPosition), e = projectionWRow.w;
+	float denominator = a - depth * c;
+	if (abs(denominator) < 1.0e-12)
+	{
+		return 1.0e30;
+	}
+	float s = (depth * e - b) / denominator;
+	return max(s - 1.0, 0.0) * length(texturePosition - cameraTexture);
+}
+
 vec4 colourOf(vec3 p, float scalar)
 {
 	vec4 c = texture(transferFunction, vec2(scalar, 0.5));
@@ -170,6 +202,8 @@ void main()
 	float stepLength = maximumDistance / float(stepCount);
 	float jitter = flagEnabled(0) ? randomValue(gl_FragCoord.xy) : 0.5;
 	vec3 samplePosition = texturePosition + direction * stepLength * jitter;
+	// Samples past a solid surface are not taken; the one it cuts counts for the part in front.
+	float limit = sceneLimit(cameraTexture);
 	int style = volume.flags.y;
 	float shading = flagEnabled(7) ? clamp(volume.volumeMaximum.w, 0.0, 1.0) : 0.0;
 
@@ -182,7 +216,7 @@ void main()
 		int count = 0;
 		for (int index = 0; index < 2048; ++index)
 		{
-			if (index >= stepCount)
+			if (index >= stepCount || stepLength * (jitter + float(index)) > limit)
 			{
 				break;
 			}
@@ -218,7 +252,7 @@ void main()
 		bool previousInside = false;
 		for (int index = 0; index < 2048; ++index)
 		{
-			if (index >= stepCount)
+			if (index >= stepCount || stepLength * (jitter + float(index)) > limit)
 			{
 				break;
 			}
@@ -255,7 +289,9 @@ void main()
 	vec4 accumulated = vec4(0.0);
 	for (int index = 0; index < 2048; ++index)
 	{
-		if (index >= stepCount)
+		// The share of this sample's step (centred on it) in front of the solid surface.
+		float inFront = clamp((limit - stepLength * (jitter + float(index) - 0.5)) / stepLength, 0.0, 1.0);
+		if (index >= stepCount || inFront <= 0.0)
 		{
 			break;
 		}
@@ -273,11 +309,12 @@ void main()
 					: 1.0;
 				float extinction = max(volume.settings.x * sampleColor.a *
 					volume.settings.y * normalizedStepLength, 0.0);
-				sampleColor.a = clamp(1.0 - exp(-extinction), 0.0, 1.0);
+				sampleColor.a = clamp(1.0 - exp(-extinction * inFront), 0.0, 1.0);
 			}
 			else
 			{
 				sampleColor.a = clamp(sampleColor.a * volume.settings.y, 0.0, 1.0);
+				sampleColor.a = 1.0 - pow(1.0 - sampleColor.a, inFront);
 			}
 			if (shading > 0.0 && sampleColor.a > 0.002)
 			{

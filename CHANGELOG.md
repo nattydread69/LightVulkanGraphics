@@ -6,6 +6,21 @@ The format is based on Keep a Changelog, and the project follows semantic versio
 
 ## Unreleased
 
+### Volumes stop at solid surfaces
+- A volume's ray march now ends at the opaque scene drawn before it, so a mesh inside or behind a fog is covered only by the fog in
+  front of it (it used to be covered by all of it). On by default for volumes below `RenderLayer::Overlay`; `VkApp::setVolumeDepthOcclusion(volume, false)`
+  restores the old drawing for one volume, `volumeDepthOcclusion` reads it back and `volumeDepthOcclusionSupported()` says whether the device
+  can copy and sample its depth format (if not, no volume stops). Feature macro `LVG_HAS_VOLUME_DEPTH_OCCLUSION`.
+- How: in a frame with such a volume the scene pass is ended before the first one, the depth is copied into a sampled image and the pass
+  goes on in a second render pass; both are compatible with the scene pass (the same attachments and, from `detail::scenePassDependencies`,
+  the same dependencies), so framebuffers and pipelines are shared. Frames without one are recorded exactly as before. The depth image
+  gains `TRANSFER_SRC` usage where the format allows it.
+- The volume pipeline layout gains descriptor set 2 (the scene depth, `sampler2D`); `volume_raymarch.vert` passes the view-space position
+  and the projection's depth and w rows, and `volume_raymarch.frag` stops each style at the surface (the cut sample counts for its part in
+  front). No class or struct layout changed: the state lives in a side table (`include/internal/VkAppSceneDepth.h`).
+- Checked by `volume_depth_occlusion_integration_test` (closed form of a uniform fog in front of and around an opaque square, with
+  the setting on and off, a stretched volume and a post-process chain), with validation layers clean on lavapipe.
+
 ### Levels of detail in bricked volumes
 - `createBrickedTexture(description, levels)` with per-level `uploadBricks` / `evictBricks` / `isBrickResident` /
   `brickGrid`: up to eight levels share one atlas and each sample uses the finest resident brick covering it.

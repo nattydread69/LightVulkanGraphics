@@ -17,6 +17,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "VkApp.h"
+#include "VkAppSceneDepth.h"
 
 #include <optional>
 #include <map>
@@ -1581,6 +1582,7 @@ void VkApp::destroyVolume(VolumeHandle handle)
 	}
 	destroyMesh(volume.proxyMesh);
 	forgetStyle(this, handle.index);
+	detail::sceneDepthState(this).ignoring.erase(handle.index);
 	{
 		std::lock_guard<std::mutex> lock(volumeTransformMutex());
 		volumeTransforms().erase({this, handle.index});
@@ -1798,7 +1800,8 @@ void VkApp::createVolumePipeline()
 	VkPushConstantRange range{};
 	range.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 	range.size = sizeof(VolumePushConstants);
-	std::array<VkDescriptorSetLayout, 2> layouts{descriptorSetLayout_, volumeSetLayout_};
+	// Set 2: the scene depth, for volumes that stop at solid surfaces (VkAppSceneDepth.cpp).
+	std::array<VkDescriptorSetLayout, 3> layouts{descriptorSetLayout_, volumeSetLayout_, sceneDepthSetLayout()};
 	VkPipelineLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
 	layoutInfo.setLayoutCount = static_cast<std::uint32_t>(layouts.size());
 	layoutInfo.pSetLayouts = layouts.data();
@@ -1918,7 +1921,9 @@ void VkApp::drawVolumeResource(
 		const VolumeStyleDescription style = styleFor(this, slot);
 		push.volumeMinimum.w = std::clamp(style.isoValue, 0.0f, 1.0f);
 		push.volumeMaximum.w = std::clamp(style.shadingStrength, 0.0f, 1.0f);
-		push.flags = glm::ivec4(flags | (style.shading ? 128 : 0), static_cast<int>(style.style), 0, 0);
+		// Bit 8: stop at the scene depth copied this frame.
+		const bool stops = detail::sceneDepthState(this).copied && volumeStopsAtSceneDepth(volume);
+		push.flags = glm::ivec4(flags | (style.shading ? 128 : 0) | (stops ? 256 : 0), static_cast<int>(style.style), 0, 0);
 		{
 			// Bricked volumes: flags.z = brick size, and the volume's voxel counts ride in the
 			// otherwise unused w components of cameraWorld and the clip-box limits.
@@ -1942,6 +1947,9 @@ void VkApp::drawVolumeResource(
 			volumePipelineLayout_, 0, 1, &descriptorSets_[imageIndex], 0, nullptr);
 		vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
 			volumePipelineLayout_, 1, 1, &volume.descriptor, 0, nullptr);
+		const VkDescriptorSet sceneDepth = sceneDepthDescriptor();
+		vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+			volumePipelineLayout_, 2, 1, &sceneDepth, 0, nullptr);
 		vkCmdPushConstants(commandBuffer, volumePipelineLayout_,
 			VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
 			0, sizeof(push), &push);
@@ -2027,6 +2035,10 @@ void VkApp::drawOrderedCustomResources(
 			if (isOverlayAndAbove != onlyOverlayAndAbove)
 			{
 				continue;
+			}
+			if (!onlyOverlayAndAbove && volumeStopsAtSceneDepth(volumes_[resource.index]))
+			{
+				splitForSceneDepth(commandBuffer, imageIndex);
 			}
 			drawVolumeResource(commandBuffer, imageIndex, volumes_[resource.index]);
 		}

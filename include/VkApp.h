@@ -723,6 +723,17 @@ namespace lightGraphics
 		// invertible transform: rotation, mirroring, shear and translation. The clip plane
 		// stays in world space and the clip box in texture space. Identity restores the box.
 		void setVolumeTransform(VolumeHandle handle, const glm::mat4& localToWorld);
+		// Whether the volume stops at solid surfaces (on by default): its ray march ends where it
+		// meets what was drawn before it with depth (the opaque scene, custom meshes in lower layers),
+		// so a solid inside or behind the volume is covered only by the volume in front of it.
+		// Off, the volume is drawn over everything its proxy box's front faces pass the depth test
+		// for (as every volume was drawn before LVG_HAS_VOLUME_DEPTH_OCCLUSION). Volumes in
+		// RenderLayer::Overlay and above never stop. A
+		// device that cannot copy and sample its depth format draws every volume as if it were off
+		// (volumeDepthOcclusionSupported()). Throws on a stale handle.
+		void setVolumeDepthOcclusion(VolumeHandle handle, bool enabled);
+		[[nodiscard]] bool volumeDepthOcclusion(VolumeHandle handle) const;
+		[[nodiscard]] bool volumeDepthOcclusionSupported() const;
 		VolumeStyleDescription getVolumeStyle(VolumeHandle handle) const;
 
 		// ==================== FRAME CAPTURE ====================
@@ -1729,6 +1740,16 @@ namespace lightGraphics
 			VkCommandBuffer commandBuffer,
 			std::uint32_t imageIndex,
 			const VolumeResource& volume);
+		// Volumes stopping at solid surfaces (VkAppSceneDepth.cpp, include/internal/VkAppSceneDepth.h).
+		bool sceneDepthFormatSupported();
+		void createSceneDepthResources();
+		void destroySceneDepthResources(bool everything);
+		VkRenderPass beginSceneDepthFrame();
+		void splitForSceneDepth(VkCommandBuffer commandBuffer, std::uint32_t imageIndex);
+		void finishSceneDepthFrame(VkCommandBuffer commandBuffer, std::uint32_t imageIndex);
+		bool volumeStopsAtSceneDepth(const VolumeResource& volume) const;
+		VkDescriptorSetLayout sceneDepthSetLayout();
+		VkDescriptorSet sceneDepthDescriptor();
 
 
 		std::vector<detail::Buffer> uniformBuffers2_;          // using Buffer struct
