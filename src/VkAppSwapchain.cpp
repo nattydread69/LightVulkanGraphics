@@ -127,17 +127,17 @@ namespace lightGraphics
 		createUniformBuffers();
 		createDescriptorPool();
 		createDescriptorSets();
-		createCommandBuffers();
-		rebuildScreenTextMeshes();
-
 #ifdef LVG_WITH_UI
 		// createRenderPass() above destroyed and recreated renderPass_, which
-		// invalidates every pipeline built against it -- including the UI's.
+		// invalidates every pipeline built against it -- including the UI's. It is done before the command
+		// buffers are recorded, which record the UI too (with the old pipelines it would be a render pass mismatch).
 		if (uiRenderer_)
 		{
 			uiRenderer_->onRenderPassRecreated(uiRenderPass());
 		}
 #endif
+		createCommandBuffers();
+		rebuildScreenTextMeshes();
 	}
 
 	void VkApp::cleanupSwapChain()

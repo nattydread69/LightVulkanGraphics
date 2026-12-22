@@ -42,6 +42,11 @@ The format is based on Keep a Changelog, and the project follows semantic versio
   without a GPU. No public header or class layout changed (ABI-compatible).
 - Not yet built or run on a Mac: app bundling, MoltenVK packaging and Retina scaling remain to be verified there.
 
+### 3.11.1: the UI is told about the new render pass before it is recorded
+- `recreateSwapChain()` recorded the command buffers (which record the UI) before `UiRenderer::onRenderPassRecreated`, so after a render-pass change
+  (turning a post-process chain on or off, a resize) the UI's old pipelines were bound in a pass with different attachments:
+  `VUID-vkCmdDrawIndexed-renderPass-02684` from the Khronos validation layer (found by running SoundMaterials under it). The notification now comes first.
+
 ### 3.11: material textures in the vertex stage
 - The material texture bindings (descriptor set 1, bindings 0-15) are visible to the vertex stage as well as the fragment stage, so a `CustomTextured` vertex
   shader can sample them: displacement from a height map, a parameter table read with `texelFetch`. Nothing changes for shaders that do not: the same
