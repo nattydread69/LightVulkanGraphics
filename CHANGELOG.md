@@ -16,6 +16,12 @@ The format is based on Keep a Changelog, and the project follows semantic versio
   without a GPU. No public header or class layout changed (ABI-compatible).
 - Not yet built or run on a Mac: app bundling, MoltenVK packaging and Retina scaling remain to be verified there.
 
+### 3.11: material textures in the vertex stage
+- The material texture bindings (descriptor set 1, bindings 0-15) are visible to the vertex stage as well as the fragment stage, so a `CustomTextured` vertex
+  shader can sample them: displacement from a height map, a parameter table read with `texelFetch`. Nothing changes for shaders that do not: the same
+  bindings, the same sampler objects, no new API. (The built-in shaders and the shadow pass do not sample them in the vertex stage.)
+- A shader that samples in the vertex stage can only use what the device allows there (`maxPerStageDescriptorSamplers` is far above 16 on every desktop GPU).
+
 ### 3.10: post-process history
 - `PostProcessPass::keepHistory` and `PostInputKind::PassHistory` (`PostProcess.h`, `docs/post_processing.md`): a pass can keep its output of the previous frame
   as an input of any pass (itself included), for temporal anti-aliasing, accumulation and the like. The pass gets two targets that swap every frame; the

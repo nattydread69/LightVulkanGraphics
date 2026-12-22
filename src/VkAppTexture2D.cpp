@@ -247,7 +247,8 @@ VkDescriptorSetLayout VkApp::materialTextureSetLayout()
 			bindings[i].binding = i;
 			bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 			bindings[i].descriptorCount = 1;
-			bindings[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+			// 3.11: the vertex stage reads them too (displacement from a height map, a parameter table).
+			bindings[i].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 		}
 		VkDescriptorSetLayoutCreateInfo info {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
 		info.bindingCount = static_cast<std::uint32_t>(bindings.size());
