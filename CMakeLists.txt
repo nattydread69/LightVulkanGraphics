@@ -1141,6 +1141,39 @@ if (BUILD_TESTING)
 			NAME volume_depth_occlusion_integration_test
 			COMMAND volume_depth_occlusion_integration_test
 		)
+		add_executable(scene_velocity_integration_test
+			tests/scene_velocity_integration.cpp
+		)
+		lvg_configure_build_tree_example(scene_velocity_integration_test)
+		target_link_libraries(scene_velocity_integration_test PRIVATE glfw)
+		set(LVG_TEST_VELOCITY_VIEW_SPV "${SPV_DIR}/post_velocity_view.frag.spv")
+		set(LVG_TEST_VELOCITY_MESH_VERT_SPV "${SPV_DIR}/velocity_mesh.vert.spv")
+		set(LVG_TEST_VELOCITY_MESH_FRAG_SPV "${SPV_DIR}/velocity_mesh.frag.spv")
+		add_custom_command(
+			OUTPUT ${LVG_TEST_VELOCITY_VIEW_SPV}
+			COMMAND ${GLSLC} -fshader-stage=frag -o ${LVG_TEST_VELOCITY_VIEW_SPV} ${PROJECT_SOURCE_DIR}/tests/shaders/post_velocity_view.frag
+			DEPENDS ${PROJECT_SOURCE_DIR}/tests/shaders/post_velocity_view.frag
+		)
+		add_custom_command(
+			OUTPUT ${LVG_TEST_VELOCITY_MESH_VERT_SPV}
+			COMMAND ${GLSLC} -fshader-stage=vert -o ${LVG_TEST_VELOCITY_MESH_VERT_SPV} ${PROJECT_SOURCE_DIR}/tests/shaders/velocity_mesh.vert
+			DEPENDS ${PROJECT_SOURCE_DIR}/tests/shaders/velocity_mesh.vert
+		)
+		add_custom_command(
+			OUTPUT ${LVG_TEST_VELOCITY_MESH_FRAG_SPV}
+			COMMAND ${GLSLC} -fshader-stage=frag -o ${LVG_TEST_VELOCITY_MESH_FRAG_SPV} ${PROJECT_SOURCE_DIR}/tests/shaders/velocity_mesh.frag
+			DEPENDS ${PROJECT_SOURCE_DIR}/tests/shaders/velocity_mesh.frag
+		)
+		add_custom_target(LvgTestVelocityShaders DEPENDS ${LVG_TEST_VELOCITY_VIEW_SPV} ${LVG_TEST_VELOCITY_MESH_VERT_SPV} ${LVG_TEST_VELOCITY_MESH_FRAG_SPV})
+		add_dependencies(scene_velocity_integration_test LvgTestVelocityShaders)
+		target_compile_definitions(scene_velocity_integration_test PRIVATE
+			LVG_TEST_POST_VELOCITY_VIEW_SPV="${LVG_TEST_VELOCITY_VIEW_SPV}"
+			LVG_TEST_VELOCITY_MESH_VERT_SPV="${LVG_TEST_VELOCITY_MESH_VERT_SPV}"
+			LVG_TEST_VELOCITY_MESH_FRAG_SPV="${LVG_TEST_VELOCITY_MESH_FRAG_SPV}")
+		add_test(
+			NAME scene_velocity_integration_test
+			COMMAND scene_velocity_integration_test
+		)
 		add_executable(volume_brick_levels_integration_test
 			tests/volume_brick_levels_integration.cpp
 		)

@@ -17,6 +17,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "VkApp.h"
+#include "VkAppPostProcess.h"
 #include "LightVulkanGraphicsLogging.h"
 
 #if defined(_WIN32)
@@ -583,7 +584,7 @@ namespace lightGraphics
 		VkPipelineColorBlendAttachmentState cba{};
 		cba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT|VK_COLOR_COMPONENT_A_BIT;
 		VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-		cb.attachmentCount=1; cb.pAttachments=&cba;
+		const detail::SceneBlend sceneBlendState = detail::sceneBlend(cba, sceneVelocityActive()); cb.attachmentCount = sceneBlendState.count; cb.pAttachments = sceneBlendState.attachments.data();
 
 		// Depth testing
 		VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
@@ -718,7 +719,7 @@ namespace lightGraphics
 		VkPipelineColorBlendAttachmentState cba{};
 		cba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT|VK_COLOR_COMPONENT_A_BIT;
 		VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-		cb.attachmentCount=1; cb.pAttachments=&cba;
+		const detail::SceneBlend sceneBlendState = detail::sceneBlend(cba, sceneVelocityActive()); cb.attachmentCount = sceneBlendState.count; cb.pAttachments = sceneBlendState.attachments.data();
 
 		// Depth testing
 		VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
@@ -781,7 +782,9 @@ namespace lightGraphics
 		cbaTransparent.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
 		cbaTransparent.alphaBlendOp = VK_BLEND_OP_ADD;
 		VkPipelineColorBlendStateCreateInfo cbTransparent = cb;
-		cbTransparent.pAttachments = &cbaTransparent;
+		const detail::SceneBlend transparentBlend = detail::sceneBlend(cbaTransparent, sceneVelocityActive());
+		cbTransparent.attachmentCount = transparentBlend.count;
+		cbTransparent.pAttachments = transparentBlend.attachments.data();
 
 		VkPipelineRasterizationStateCreateInfo rsTransparent = rs;
 		rsTransparent.cullMode = VK_CULL_MODE_NONE;
@@ -906,8 +909,9 @@ namespace lightGraphics
 		cba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
 		cba.alphaBlendOp = VK_BLEND_OP_ADD;
 		VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-		cb.attachmentCount = 1;
-		cb.pAttachments = &cba;
+		const detail::SceneBlend sceneBlendState = detail::sceneBlend(cba, sceneVelocityActive());
+		cb.attachmentCount = sceneBlendState.count;
+		cb.pAttachments = sceneBlendState.attachments.data();
 
 		VkPipelineShaderStageCreateInfo sVS{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
 		sVS.stage = VK_SHADER_STAGE_VERTEX_BIT; sVS.module = vs; sVS.pName = "main";
@@ -1037,7 +1041,7 @@ namespace lightGraphics
 		VkPipelineColorBlendAttachmentState cba{};
 		cba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT|VK_COLOR_COMPONENT_A_BIT;
 		VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-		cb.attachmentCount=1; cb.pAttachments=&cba;
+		const detail::SceneBlend sceneBlendState = detail::sceneBlend(cba, sceneVelocityActive()); cb.attachmentCount = sceneBlendState.count; cb.pAttachments = sceneBlendState.attachments.data();
 
 		// Depth testing
 		VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
@@ -1134,7 +1138,7 @@ namespace lightGraphics
 		VkPipelineColorBlendAttachmentState cba{};
 		cba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT|VK_COLOR_COMPONENT_A_BIT;
 		VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-		cb.attachmentCount=1; cb.pAttachments=&cba;
+		const detail::SceneBlend sceneBlendState = detail::sceneBlend(cba, sceneVelocityActive()); cb.attachmentCount = sceneBlendState.count; cb.pAttachments = sceneBlendState.attachments.data();
 
 		// Depth testing
 		VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
@@ -1231,7 +1235,7 @@ namespace lightGraphics
 		VkPipelineColorBlendAttachmentState cba{};
 		cba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT|VK_COLOR_COMPONENT_A_BIT;
 		VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-		cb.attachmentCount=1; cb.pAttachments=&cba;
+		const detail::SceneBlend sceneBlendState = detail::sceneBlend(cba, sceneVelocityActive()); cb.attachmentCount = sceneBlendState.count; cb.pAttachments = sceneBlendState.attachments.data();
 
 		// Depth testing
 		VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};

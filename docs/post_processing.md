@@ -52,7 +52,27 @@ resolve: scene colour, scene depth and its own history in, the resolved image ou
 the right layout. The last pass cannot keep history. `VkApp::postProcessFrame()` is the number of frames the chain has drawn: an application
 that stores the previous camera for reprojection advances it when this number has changed since it last looked.
 
+## Scene velocity (3.12)
+
+`VkApp::setSceneVelocity(true)` (before or after `setPostProcess`; it rebuilds like it) gives the scene pass a second colour target, RG16F, cleared to 0 each
+frame, that the chain reads as `PostInputKind::SceneVelocity` (nearest filtering). It holds the motion of a surface *beyond the camera's*: how far it
+moved since the previous frame in the pass's uv units, `previous - current`, so `uv + velocity` is where it was (add the camera's own reprojection from
+the depth as before). Custom materials take part:
+
+* the **fragment shader** declares `layout(location = 1) out vec2 outVelocity;` and writes it. The engine finds the declaration in the SPIR-V and turns
+  the write on for that pipeline (with `independentBlend`, required: `setSceneVelocity` throws without it); every other material (built-in shaders,
+  volumes, shaders without the output) writes nothing and leaves 0;
+* the **vertex shader** may declare `layout(location = 8) in vec3 inPreviousPosition;`, the vertex's position in the previous frame in the mesh's own
+  space. A static mesh gives its current position; a dynamic mesh (`createDynamicMesh`) gives what the last frame drew, kept by the engine in a second
+  host-visible buffer: an `updateDynamicMesh` call keeps the vertices of the frame before it, several calls between two frames count from the last
+  drawn state, and a mesh that stops changing has no velocity from the second frame on. The model matrix is not tracked (move a mesh by its
+  vertices, or compute the velocity from your own previous matrix).
+
+Compute the velocity from the clip positions: `(previousClip.xy / previousClip.w - currentClip.xy / currentClip.w) * 0.5` (both with the same camera and
+jitter, which then cancel). `tests/scene_velocity_integration.cpp` and its shaders are a complete example. Cost: one RG16F target, a second blend
+attachment (no blending, write mask 0) in every scene pipeline, a host copy of a dynamic mesh's vertices per change.
+
 ## Not provided
 
-MSAA of the scene target, a depth pre-pass, motion vectors (reproject from the depth with the previous camera, as the SoundMaterials TAA does), compute passes and passes that write to an application texture. Passes are
+MSAA of the scene target, a depth pre-pass, a previous-model-matrix track per draw (see scene velocity), compute passes and passes that write to an application texture. Passes are
 one-to-one fragment shaders with a single colour output.

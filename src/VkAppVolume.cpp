@@ -18,6 +18,7 @@
 
 #include "VkApp.h"
 #include "VkAppSceneDepth.h"
+#include "VkAppPostProcess.h"
 
 #include <optional>
 #include <map>
@@ -38,6 +39,48 @@ namespace lightGraphics
 {
 namespace
 {
+	// Does this SPIR-V module declare a shader interface variable of the given storage class (1 Input, 3 Output) at the given location? Used to
+	// see whether a custom material's shaders take part in the velocity target (3.12). Plain scan of OpDecorate / OpVariable; a module it cannot
+	// read says no.
+	bool spirvHasInterface(const std::vector<char>& code, std::uint32_t storageClass, std::uint32_t location)
+	{
+		if (code.size() < 20 || code.size() % 4 != 0)
+		{
+			return false;
+		}
+		std::vector<std::uint32_t> words(code.size() / 4);
+		std::memcpy(words.data(), code.data(), code.size());
+		std::unordered_map<std::uint32_t, std::uint32_t> locations; // id -> Location
+		std::unordered_map<std::uint32_t, std::uint32_t> classes;   // id -> storage class
+		for (std::size_t i = 5; i < words.size();)
+		{
+			const std::uint32_t opcode = words[i] & 0xFFFFu;
+			const std::uint32_t count = words[i] >> 16;
+			if (count == 0 || i + count > words.size())
+			{
+				return false;
+			}
+			if (opcode == 71 && count >= 4 && words[i + 2] == 30) // OpDecorate target Location value
+			{
+				locations[words[i + 1]] = words[i + 3];
+			}
+			else if (opcode == 59 && count >= 4) // OpVariable type id class
+			{
+				classes[words[i + 2]] = words[i + 3];
+			}
+			i += count;
+		}
+		for (const auto& [id, loc] : locations)
+		{
+			auto it = classes.find(id);
+			if (loc == location && it != classes.end() && it->second == storageClass)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
 
 void checkVk(VkResult result, const char* operation)
 {
@@ -378,6 +421,42 @@ void VkApp::updateDynamicMesh(MeshHandle handle, const MeshData& meshData)
 		mesh.maximumVertexCount, mesh.maximumIndexCount, meshData);
 	void* mapped = nullptr;
 	const VkDeviceSize vertexBytes = sizeof(MeshVertex) * meshData.vertices.size();
+	if (sceneVelocityActive())
+	{
+		// 3.12: keep the vertices the last frame drew, for the previous-position stream (see advancePreviousVertices).
+		detail::PreviousMesh& previous = detail::postState(this).previousMeshes[handle.index];
+		const VkDeviceSize capacity = sizeof(MeshVertex) * mesh.maximumVertexCount;
+		if (previous.buffer.buffer == VK_NULL_HANDLE)
+		{
+			createBuffer(capacity, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+				VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, previous.buffer);
+			previous.bytes = capacity;
+			// First sight of this mesh: nothing moved yet, so the previous vertices are the new ones.
+			checkVk(vkMapMemory(device_, previous.buffer.memory, 0, vertexBytes, 0, &mapped),
+				"Failed to map previous vertex memory");
+			std::memcpy(mapped, meshData.vertices.data(), static_cast<std::size_t>(vertexBytes));
+			vkUnmapMemory(device_, previous.buffer.memory);
+			previous.updatedSinceFrame = true;
+			previous.matches = false;
+		}
+		else if (!previous.updatedSinceFrame)
+		{
+			if (!previous.matches && mesh.vertexCount > 0)
+			{
+				// The previous frame drew the current vertices; this update is about to replace them.
+				void* source = nullptr;
+				const VkDeviceSize bytes = sizeof(MeshVertex) * mesh.vertexCount;
+				checkVk(vkMapMemory(device_, mesh.vertexBuffer.memory, 0, bytes, 0, &source), "Failed to map dynamic mesh vertex memory");
+				checkVk(vkMapMemory(device_, previous.buffer.memory, 0, bytes, 0, &mapped), "Failed to map previous vertex memory");
+				std::memcpy(mapped, source, static_cast<std::size_t>(bytes));
+				vkUnmapMemory(device_, previous.buffer.memory);
+				vkUnmapMemory(device_, mesh.vertexBuffer.memory);
+			}
+			previous.updatedSinceFrame = true;
+			previous.matches = false;
+		}
+		mapped = nullptr;
+	}
 	const VkDeviceSize indexBytes = sizeof(std::uint32_t) * meshData.indices.size();
 	checkVk(vkMapMemory(device_, mesh.vertexBuffer.memory, 0, vertexBytes, 0, &mapped),
 		"Failed to map dynamic mesh vertex memory");
@@ -389,6 +468,55 @@ void VkApp::updateDynamicMesh(MeshHandle handle, const MeshData& meshData)
 	vkUnmapMemory(device_, mesh.indexBuffer.memory);
 	mesh.vertexCount = static_cast<std::uint32_t>(meshData.vertices.size());
 	mesh.indexCount = static_cast<std::uint32_t>(meshData.indices.size());
+}
+
+// 3.12: called once per frame that is drawn, before it is recorded. The previous-position stream of a dynamic mesh must hold what the last
+// frame drew: a mesh that was updated since then already saved it (updateDynamicMesh) and now counts that update as seen; one that was not
+// updated and whose copy is out of date gets its current vertices copied, so a mesh that stopped moving has no velocity.
+void VkApp::advancePreviousVertices()
+{
+	if (!sceneVelocityActive())
+	{
+		return;
+	}
+	detail::PostState& post = detail::postState(this);
+	for (std::uint32_t index = 0; index < customMeshes_.size(); ++index)
+	{
+		const CustomMeshResource& mesh = customMeshes_[index];
+		if (!mesh.alive || !mesh.dynamic)
+		{
+			continue;
+		}
+		detail::PreviousMesh& previous = post.previousMeshes[index];
+		if (previous.buffer.buffer == VK_NULL_HANDLE)
+		{
+			createBuffer(sizeof(MeshVertex) * mesh.maximumVertexCount, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+				VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, previous.buffer);
+			previous.bytes = sizeof(MeshVertex) * mesh.maximumVertexCount;
+			previous.matches = false;
+			previous.updatedSinceFrame = false;
+		}
+		if (previous.updatedSinceFrame)
+		{
+			previous.updatedSinceFrame = false;
+			previous.matches = false;
+		}
+		else if (!previous.matches)
+		{
+			if (mesh.vertexCount > 0)
+			{
+				void* source = nullptr;
+				void* target = nullptr;
+				const VkDeviceSize bytes = sizeof(MeshVertex) * mesh.vertexCount;
+				checkVk(vkMapMemory(device_, mesh.vertexBuffer.memory, 0, bytes, 0, &source), "Failed to map dynamic mesh vertex memory");
+				checkVk(vkMapMemory(device_, previous.buffer.memory, 0, bytes, 0, &target), "Failed to map previous vertex memory");
+				std::memcpy(target, source, static_cast<std::size_t>(bytes));
+				vkUnmapMemory(device_, previous.buffer.memory);
+				vkUnmapMemory(device_, mesh.vertexBuffer.memory);
+			}
+			previous.matches = true;
+		}
+	}
 }
 
 void VkApp::drawMesh(
@@ -461,10 +589,21 @@ void VkApp::destroyMesh(MeshHandle handle)
 	rebuildOrderedDrawResources();
 	// Frames in flight may still draw it: destroy the buffers once they have completed
 	// (see retire()) instead of idling the device.
-	retire([this, vertexBuffer = mesh.vertexBuffer, indexBuffer = mesh.indexBuffer]() mutable
+	detail::Buffer previousVertices;
+	{
+		auto& previousMeshes = detail::postState(this).previousMeshes;
+		auto found = previousMeshes.find(handle.index);
+		if (found != previousMeshes.end())
+		{
+			previousVertices = found->second.buffer;
+			previousMeshes.erase(found);
+		}
+	}
+	retire([this, vertexBuffer = mesh.vertexBuffer, indexBuffer = mesh.indexBuffer, previousVertices]() mutable
 	{
 		destroyBuffer(device_, vertexBuffer);
 		destroyBuffer(device_, indexBuffer);
+		destroyBuffer(device_, previousVertices);
 	});
 	mesh.vertexBuffer = {};
 	mesh.indexBuffer = {};
@@ -1718,16 +1857,25 @@ VkPipeline VkApp::createMaterialPipeline(
 	stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
 	stages[1].module = fragmentModule;
 	stages[1].pName = "main";
-	VkVertexInputBindingDescription binding{0, sizeof(MeshVertex), VK_VERTEX_INPUT_RATE_VERTEX};
-	std::array<VkVertexInputAttributeDescription, 4> attributes{{
+	// 3.12 velocity: a custom material whose fragment shader has `layout(location = 1) out` writes the velocity target, and one whose vertex
+	// shader has `layout(location = 8) in` gets the previous-frame position of each vertex as a second vertex stream (binding 1). The volume
+	// pipeline and the built-in shaders take neither.
+	const bool velocityOn = sceneVelocityActive();
+	const bool writesVelocity = velocityOn && customShaders && spirvHasInterface(fragmentCode, 3, 1);
+	const bool previousStream = customShaders && spirvHasInterface(vertexCode, 1, 8); // also without velocity (then it is the current position)
+	std::array<VkVertexInputBindingDescription, 2> bindings{{
+		{0, sizeof(MeshVertex), VK_VERTEX_INPUT_RATE_VERTEX},
+		{1, sizeof(MeshVertex), VK_VERTEX_INPUT_RATE_VERTEX}}}; // the previous vertices keep the mesh layout; only the position is read
+	std::array<VkVertexInputAttributeDescription, 5> attributes{{
 		{0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(MeshVertex, position)},
 		{1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(MeshVertex, normal)},
 		{2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(MeshVertex, color)},
-		{3, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(MeshVertex, uv)}}};
+		{3, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(MeshVertex, uv)},
+		{8, 1, VK_FORMAT_R32G32B32_SFLOAT, offsetof(MeshVertex, position)}}};
 	VkPipelineVertexInputStateCreateInfo vertexInput{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-	vertexInput.vertexBindingDescriptionCount = 1;
-	vertexInput.pVertexBindingDescriptions = &binding;
-	vertexInput.vertexAttributeDescriptionCount = static_cast<std::uint32_t>(attributes.size());
+	vertexInput.vertexBindingDescriptionCount = previousStream ? 2u : 1u;
+	vertexInput.pVertexBindingDescriptions = bindings.data();
+	vertexInput.vertexAttributeDescriptionCount = previousStream ? 5u : 4u;
 	vertexInput.pVertexAttributeDescriptions = attributes.data();
 	VkPipelineInputAssemblyStateCreateInfo inputAssembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
 	inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -1757,8 +1905,11 @@ VkPipeline VkApp::createMaterialPipeline(
 	blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
 	blend.alphaBlendOp = VK_BLEND_OP_ADD;
 	VkPipelineColorBlendStateCreateInfo colorBlend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-	colorBlend.attachmentCount = 1;
-	colorBlend.pAttachments = &blend;
+	// The second colour output (velocity, no blending): written (R and G) only by materials whose shader has the output.
+	const detail::SceneBlend sceneBlendState = detail::sceneBlend(blend, velocityOn,
+		writesVelocity ? (VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT) : 0u);
+	colorBlend.attachmentCount = sceneBlendState.count;
+	colorBlend.pAttachments = sceneBlendState.attachments.data();
 	std::array<VkDynamicState, 2> dynamicStates{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
 	VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
 	dynamic.dynamicStateCount = static_cast<std::uint32_t>(dynamicStates.size());
@@ -1782,6 +1933,17 @@ VkPipeline VkApp::createMaterialPipeline(
 	vkDestroyShaderModule(device_, fragmentModule, nullptr);
 	vkDestroyShaderModule(device_, vertexModule, nullptr);
 	checkVk(result, "Failed to create custom material graphics pipeline");
+	{
+		detail::PostState& post = detail::postState(this);
+		if (previousStream)
+		{
+			post.previousStreamPipelines.insert(pipeline);
+		}
+		else
+		{
+			post.previousStreamPipelines.erase(pipeline); // a handle the driver reused
+		}
+	}
 	return pipeline;
 }
 
@@ -1867,7 +2029,26 @@ void VkApp::drawCustomMeshRequest(
 			sizeof(glm::mat4), sizeof(parameters), parameters.data());
 	}
 	const VkDeviceSize offset = 0;
-	vkCmdBindVertexBuffers(commandBuffer, 0, 1, &mesh.vertexBuffer.buffer, &offset);
+	{
+		detail::PostState& post = detail::postState(this);
+		if (post.previousStreamPipelines.count(material.pipeline) != 0)
+		{
+			// The vertices of the previous frame: a dynamic mesh's own copy, a static mesh's current vertices (it did not move).
+			VkBuffer previous = mesh.vertexBuffer.buffer;
+			auto found = post.previousMeshes.find(request.mesh.index);
+			if (sceneVelocityActive() && mesh.dynamic && found != post.previousMeshes.end() && found->second.buffer.buffer != VK_NULL_HANDLE)
+			{
+				previous = found->second.buffer.buffer;
+			}
+			const std::array<VkBuffer, 2> buffers{mesh.vertexBuffer.buffer, previous};
+			const std::array<VkDeviceSize, 2> offsets{0, 0};
+			vkCmdBindVertexBuffers(commandBuffer, 0, 2, buffers.data(), offsets.data());
+		}
+		else
+		{
+			vkCmdBindVertexBuffers(commandBuffer, 0, 1, &mesh.vertexBuffer.buffer, &offset);
+		}
+	}
 	vkCmdBindIndexBuffer(commandBuffer, mesh.indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
 	vkCmdDrawIndexed(commandBuffer, mesh.indexCount, 1, 0, 0, 0);
 }
@@ -2047,6 +2228,15 @@ void VkApp::drawOrderedCustomResources(
 
 void VkApp::destroyCustomResources()
 {
+	{
+		detail::PostState& post = detail::postState(this);
+		for (auto& entry : post.previousMeshes)
+		{
+			destroyBuffer(device_, entry.second.buffer);
+		}
+		post.previousMeshes.clear();
+		post.previousStreamPipelines.clear();
+	}
 	screenTexts_.clear();
 	freeScreenTexts_.clear();
 	screenTextMaterial_ = {};

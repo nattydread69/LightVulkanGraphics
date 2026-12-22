@@ -630,6 +630,15 @@ namespace lightGraphics
 		// keepHistory pass is valid when this is above 0). It counts frames recorded, so an application that changes what it draws from frame
 		// to frame can tell a new frame from a repeated update.
 		std::uint64_t postProcessFrame() const;
+		// 3.12: per-object motion vectors. With a post-process chain installed and this on, the scene pass gets a second colour target
+		// (RG16F) that custom materials can write their screen-space velocity into, readable by the chain as PostInputKind::SceneVelocity.
+		// A material takes part when its fragment shader declares `layout(location = 1) out vec2` (the pipeline then writes it; every other
+		// material leaves it at 0) and its vertex shader may declare `layout(location = 8) in vec3 inPreviousPosition`, the vertex's position
+		// in the previous frame (static meshes: the same position; dynamic meshes: what updateDynamicMesh held before the last change). Rebuilds
+		// the swapchain-sized resources and the pipelines like setPostProcess, so call it between frames. Without a post chain it has no effect
+		// until one is installed. Throws std::runtime_error if the device cannot render RG16F.
+		void setSceneVelocity(bool enabled);
+		bool sceneVelocityActive() const;
 
 		// ==================== COMPUTE (3.4) ====================
 		// A small synchronous compute API for tools and simulations: storage buffers, kernels, and one blocking submission.
@@ -1708,6 +1717,7 @@ namespace lightGraphics
 		void rebuildScreenTextMeshes();
 		void destroyCustomResources();
 		void rebuildCustomPipelines();
+		void advancePreviousVertices(); // 3.12: once per drawn frame, before recording (VkAppVolume.cpp)
 		VkPipeline createMaterialPipeline(
 			const MaterialDescription& description,
 			VkPipelineLayout layout);

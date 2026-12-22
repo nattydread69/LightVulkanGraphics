@@ -1279,6 +1279,7 @@ namespace lightGraphics
 
 		// If you record per-frame, (re)record here
 		prepareFrameCapture(imageIndex);
+		advancePreviousVertices();
 		recordCommandBuffer(commandBuffers_[imageIndex], imageIndex);
 
 		// Submit
@@ -1962,6 +1963,7 @@ namespace lightGraphics
 		qFamGfx = bestSupport->graphicsFamily;
 		qFamPresent = bestSupport->presentFamily;
 		supportsNonSolidFill_ = bestSupport->features.fillModeNonSolid == VK_TRUE;
+		detail::postState(this).independentBlend = bestSupport->features.independentBlend == VK_TRUE; // 3.12: the velocity target is blended differently from the colour
 		supportsWideLines_ = bestSupport->features.wideLines == VK_TRUE;
 		logSelectedPhysicalDeviceInfo(physicalDevice_);
 	}
@@ -1988,6 +1990,7 @@ namespace lightGraphics
 		}
 		VkPhysicalDeviceFeatures enabledFeatures{};
 		enabledFeatures.fillModeNonSolid = supportsNonSolidFill_ ? VK_TRUE : VK_FALSE;
+		enabledFeatures.independentBlend = detail::postState(this).independentBlend ? VK_TRUE : VK_FALSE;
 		enabledFeatures.wideLines = supportsWideLines_ ? VK_TRUE : VK_FALSE;
 		VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
 		dci.queueCreateInfoCount = (uint32_t) qcis.size();
@@ -3466,9 +3469,10 @@ namespace lightGraphics
 		recordShadowPass(cmd);
 
 		// Clear values: color + depth
-		std::array<VkClearValue, 2> clearValues{};
+		std::array<VkClearValue, 3> clearValues{}; // colour, depth, (3.12) velocity cleared to 0
 		clearValues[0].color = { { clearColor_.r, clearColor_.g, clearColor_.b, clearColor_.a } };
 		clearValues[1].depthStencil = { 1.0f, 0 };
+		clearValues[2].color = { { 0.0f, 0.0f, 0.0f, 0.0f } };
 
 		VkRenderPassBeginInfo rpBegin{};
 		rpBegin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
@@ -3477,7 +3481,7 @@ namespace lightGraphics
 		rpBegin.framebuffer = swapChainFramebuffers_[imageIndex];
 		rpBegin.renderArea.offset = { 0, 0 };
 		rpBegin.renderArea.extent = swapChainExtent_;
-		rpBegin.clearValueCount = static_cast<uint32_t>(clearValues.size());
+		rpBegin.clearValueCount = sceneVelocityActive() ? 3u : 2u;
 		rpBegin.pClearValues = clearValues.data();
 
 		vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);

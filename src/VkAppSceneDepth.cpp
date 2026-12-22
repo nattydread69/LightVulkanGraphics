@@ -21,6 +21,7 @@
 
 #include "VkApp.h"
 #include "VkAppSceneDepth.h"
+#include "VkAppPostProcess.h"
 
 #include <array>
 #include <map>
@@ -225,18 +226,21 @@ void VkApp::createSceneDepthResources()
 	depth.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
 	VkAttachmentReference colourRef{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
 	VkAttachmentReference depthRef{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+	// 3.12: with the velocity target the scene pass has a second colour output (attachment 2); these passes keep it the same.
+	const bool velocity = sceneVelocityActive();
+	const std::array<VkAttachmentReference, 2> colourRefs{colourRef, VkAttachmentReference{2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL}};
 	VkSubpassDescription subpass{};
 	subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-	subpass.colorAttachmentCount = 1;
-	subpass.pColorAttachments = &colourRef;
+	subpass.colorAttachmentCount = velocity ? 2u : 1u;
+	subpass.pColorAttachments = colourRefs.data();
 	subpass.pDepthStencilAttachment = &depthRef;
 
 	const std::array<VkSubpassDependency, 2> dependencies = detail::scenePassDependencies(post);
-	const auto makePass = [&](const VkAttachmentDescription& c, const VkAttachmentDescription& d, VkRenderPass& pass)
+	const auto makePass = [&](const VkAttachmentDescription& c, const VkAttachmentDescription& d, VkAttachmentDescription v, VkRenderPass& pass)
 	{
-		const std::array<VkAttachmentDescription, 2> attachments{c, d};
+		const std::array<VkAttachmentDescription, 3> attachments{c, d, v};
 		VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-		info.attachmentCount = static_cast<std::uint32_t>(attachments.size());
+		info.attachmentCount = velocity ? 3u : 2u;
 		info.pAttachments = attachments.data();
 		info.subpassCount = 1;
 		info.pSubpasses = &subpass;
@@ -258,7 +262,9 @@ void VkApp::createSceneDepthResources()
 		d.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 		d.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 		d.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-		makePass(c, d, state.firstPass);
+		VkAttachmentDescription v = detail::velocityAttachment();
+		v.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+		makePass(c, d, v, state.firstPass);
 	}
 	// The second part loads both and ends as the scene pass does.
 	{
@@ -272,7 +278,10 @@ void VkApp::createSceneDepthResources()
 		d.storeOp = post ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
 		d.initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 		d.finalLayout = depthFinal;
-		makePass(c, d, state.resumePass);
+		VkAttachmentDescription v = detail::velocityAttachment();
+		v.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+		v.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+		makePass(c, d, v, state.resumePass);
 	}
 
 	// The copy: depth only, sampled with nearest filtering at whole pixels.

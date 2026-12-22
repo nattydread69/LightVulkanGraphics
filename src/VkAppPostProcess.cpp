@@ -145,6 +145,52 @@ void VkApp::clearPostProcess()
 	}
 }
 
+bool VkApp::sceneVelocityActive() const
+{
+	return detail::postState(this).velocityRequested && postProcessActive();
+}
+
+void VkApp::setSceneVelocity(bool enabled)
+{
+	assertOwnerThread("setSceneVelocity");
+	if (enabled && device_ != VK_NULL_HANDLE)
+	{
+		if (!detail::postState(this).independentBlend)
+		{
+			throw std::runtime_error("scene velocity needs the independentBlend device feature; this device has none");
+		}
+		VkFormatProperties props{};
+		vkGetPhysicalDeviceFormatProperties(physicalDevice_, VK_FORMAT_R16G16_SFLOAT, &props);
+		const VkFormatFeatureFlags needs = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+		if ((props.optimalTilingFeatures & needs) != needs)
+		{
+			throw std::runtime_error("scene velocity needs a renderable, sampleable RG16F format; this device has none");
+		}
+	}
+	{
+		detail::PostState& state = detail::postState(this);
+		if (state.velocityRequested == enabled)
+		{
+			return;
+		}
+		state.velocityRequested = enabled;
+		// The previous-position copies of dynamic meshes start again (their bookkeeping assumes they were kept up to date).
+		if (device_ != VK_NULL_HANDLE)
+		{
+			vkDeviceWaitIdle(device_);
+		}
+		for (auto& entry : state.previousMeshes)
+		{
+			destroyBuffer(device_, entry.second.buffer);
+		}
+		state.previousMeshes.clear();
+	}
+	if (postProcessActive() && device_ != VK_NULL_HANDLE && swapChain_ != VK_NULL_HANDLE)
+	{
+		recreateSwapChain();
+	}
+}
+
 // The colour target the scene pass draws into, and what the passes need before the framebuffers are made.
 void VkApp::createPostSceneTargets()
 {
@@ -161,6 +207,15 @@ void VkApp::createPostSceneTargets()
 	state.scene.view = createImageView(state.scene.image, kPostFormat, VK_IMAGE_ASPECT_COLOR_BIT);
 	state.scene.width = w;
 	state.scene.height = h;
+	if (sceneVelocityActive())
+	{
+		createImage(w, h, VK_FORMAT_R16G16_SFLOAT, VK_IMAGE_TILING_OPTIMAL,
+			VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+			state.velocity.image, state.velocity.memory);
+		state.velocity.view = createImageView(state.velocity.image, VK_FORMAT_R16G16_SFLOAT, VK_IMAGE_ASPECT_COLOR_BIT);
+		state.velocity.width = w;
+		state.velocity.height = h;
+	}
 	// The depth image is created with VK_IMAGE_USAGE_SAMPLED_BIT in this mode (createDepthResources()).
 	state.depthView = createImageView(depthImage_, findDepthFormat(), VK_IMAGE_ASPECT_DEPTH_BIT);
 }
@@ -364,6 +419,13 @@ void VkApp::createPostPasses()
 				case PostInputKind::SceneDepth:
 					images[b] = {state.nearest, state.depthView, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
 					break;
+				case PostInputKind::SceneVelocity:
+					if (state.velocity.view == VK_NULL_HANDLE)
+					{
+						throw std::invalid_argument("a post-process pass reads the scene velocity but VkApp::setSceneVelocity(true) was not called");
+					}
+					images[b] = {state.nearest, state.velocity.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+					break;
 				case PostInputKind::PassOutput:
 					images[b] = {state.linear, viewOf(input.pass, false), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
 					break;
@@ -519,6 +581,7 @@ void VkApp::destroyPostResources()
 	if (state.depthView != VK_NULL_HANDLE) vkDestroyImageView(device_, state.depthView, nullptr);
 	state.depthView = VK_NULL_HANDLE;
 	destroyTarget(state.scene);
+	destroyTarget(state.velocity);
 }
 
 // After the scene pass has ended: the passes in order, the GUI inside the last one.

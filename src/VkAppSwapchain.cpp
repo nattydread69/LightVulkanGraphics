@@ -544,19 +544,23 @@ namespace lightGraphics
 
 		VkAttachmentReference colorRef{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
 		VkAttachmentReference depthRef{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+		// 3.12: the velocity target is a second colour output of the scene pass (attachment 2), cleared to 0 and read by the post chain.
+		const bool velocity = sceneVelocityActive();
+		const std::array<VkAttachmentReference, 2> colourRefs{colorRef, VkAttachmentReference{2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL}};
 
 		VkSubpassDescription sub{};
 		sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-		sub.colorAttachmentCount = 1;
-		sub.pColorAttachments = &colorRef;
+		sub.colorAttachmentCount = velocity ? 2u : 1u;
+		sub.pColorAttachments = colourRefs.data();
 		sub.pDepthStencilAttachment = &depthRef;
 
 		// Shared with the split scene passes, which must be identical in this (VkAppSceneDepth.cpp).
 		const std::array<VkSubpassDependency, 2> dependencies = detail::scenePassDependencies(post);
 
-		VkAttachmentDescription attachments[] = {color, depth};
+		VkAttachmentDescription velocityAttachment = detail::velocityAttachment();
+		VkAttachmentDescription attachments[] = {color, depth, velocityAttachment};
 		VkRenderPassCreateInfo rpci{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-		rpci.attachmentCount = 2; rpci.pAttachments = attachments;
+		rpci.attachmentCount = velocity ? 3u : 2u; rpci.pAttachments = attachments;
 		rpci.subpassCount = 1; rpci.pSubpasses = &sub;
 		rpci.dependencyCount = static_cast<uint32_t>(dependencies.size());
 		rpci.pDependencies = dependencies.data();
@@ -835,10 +839,10 @@ namespace lightGraphics
 		const detail::PostState& post = detail::postState(this);
 		for (auto view : swapChainImageViews_)
 		{
-			VkImageView atts[] = { postProcessActive() ? post.scene.view : view, depthImageView_ };
+			VkImageView atts[] = { postProcessActive() ? post.scene.view : view, depthImageView_, post.velocity.view };
 			VkFramebufferCreateInfo fbi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
 			fbi.renderPass = renderPass_;
-			fbi.attachmentCount=2; fbi.pAttachments=atts;
+			fbi.attachmentCount = sceneVelocityActive() ? 3u : 2u; fbi.pAttachments=atts;
 			fbi.width=swapChainExtent_.width; fbi.height=swapChainExtent_.height; fbi.layers=1;
 			VkFramebuffer fb{};
 			VK_CHECK(vkCreateFramebuffer(device_, &fbi, nullptr, &fb));

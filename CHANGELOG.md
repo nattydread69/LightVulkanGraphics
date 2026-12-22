@@ -42,6 +42,19 @@ The format is based on Keep a Changelog, and the project follows semantic versio
   without a GPU. No public header or class layout changed (ABI-compatible).
 - Not yet built or run on a Mac: app bundling, MoltenVK packaging and Retina scaling remain to be verified there.
 
+### 3.12: scene velocity (per-object motion vectors)
+- `VkApp::setSceneVelocity(bool)` / `sceneVelocityActive()` and `PostInputKind::SceneVelocity`: with a post-process chain the scene pass gets a second
+  colour attachment (RG16F, cleared to 0) that custom materials write their screen-space velocity into (`layout(location = 1) out vec2` in the
+  fragment shader, found by reading the SPIR-V) and the chain reads. Vertex shaders can declare `layout(location = 8) in vec3 inPreviousPosition`: the
+  vertex's position in the previous frame (static meshes: the current one; dynamic meshes: what the last drawn frame had, kept in a side buffer by
+  `updateDynamicMesh` / once per drawn frame). Details in `docs/post_processing.md`.
+- How: the scene pass, the split scene-depth passes and the framebuffers get a third attachment when it is on; the six built-in scene pipelines and every
+  material pipeline get a second blend attachment (no blending, write mask 0 unless the material writes velocity); the device is created with
+  `independentBlend` where available (the call throws where it is not). The state lives in the post-process side table; no class or struct layout
+  changed. With velocity off nothing changes.
+- Checked by `scene_velocity_integration_test` (a still mesh, a moved dynamic mesh, twice the distance, two updates between frames, and the settle
+  after), with validation layers (synchronisation included) clean.
+
 ### 3.11.1: the UI is told about the new render pass before it is recorded
 - `recreateSwapChain()` recorded the command buffers (which record the UI) before `UiRenderer::onRenderPassRecreated`, so after a render-pass change
   (turning a post-process chain on or off, a resize) the UI's old pipelines were bound in a pass with different attachments:

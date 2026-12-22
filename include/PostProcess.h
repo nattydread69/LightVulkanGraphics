@@ -49,6 +49,10 @@ enum class PostInputKind
 	// must have `keepHistory`; it may be this pass, a later one or an earlier one. Before the first frame, after the swapchain is
 	// recreated and after the chain is replaced, the history is transparent black (RGBA 0, so alpha 0 marks "no history").
 	PassHistory,
+	// 3.12: the scene's velocity target (VkApp::setSceneVelocity): RG16F, nearest filtering. The motion of each pixel's surface since the previous
+	// frame beyond the camera's: (previous position - current position) in the units of the pass's uv (so `uv + velocity` is where the surface was),
+	// written by materials whose fragment shader has `layout(location = 1) out vec2` (see docs/materials_and_compute.md); 0 where nothing writes.
+	SceneVelocity,
 	// An application texture from createTexture2D (sampled with that texture's own filter and addressing). It must stay alive while
 	// the chain is installed. Use RGBA32_SFLOAT textures with Nearest filtering for tables read with texelFetch.
 	Texture
