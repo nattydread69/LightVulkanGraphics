@@ -1114,6 +1114,24 @@ if (BUILD_TESTING)
 			NAME volume_bricked_integration_test
 			COMMAND volume_bricked_integration_test
 		)
+		add_executable(volume_transform_integration_test
+			tests/volume_transform_integration.cpp
+		)
+		lvg_configure_build_tree_example(volume_transform_integration_test)
+		target_link_libraries(volume_transform_integration_test PRIVATE glfw)
+		add_test(
+			NAME volume_transform_integration_test
+			COMMAND volume_transform_integration_test
+		)
+		add_executable(volume_brick_levels_integration_test
+			tests/volume_brick_levels_integration.cpp
+		)
+		lvg_configure_build_tree_example(volume_brick_levels_integration_test)
+		target_link_libraries(volume_brick_levels_integration_test PRIVATE glfw)
+		add_test(
+			NAME volume_brick_levels_integration_test
+			COMMAND volume_brick_levels_integration_test
+		)
 	endif()
 
 	if (LVG_BUILD_UI)

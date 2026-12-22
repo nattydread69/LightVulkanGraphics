@@ -49,6 +49,10 @@
 // Defined from 3.7: DrawOptions::castsShadow (drawMesh meshes in the shadow pass) and, for CustomTextured shaders, the lighting uniform and shadow maps
 // at descriptor set 0, bindings 1 and 2 (the layout of flexible_shape.frag), which every mesh material already had.
 #define LVG_HAS_MESH_SHADOW_CASTERS 1
+// VkApp::setVolumeTransform.
+#define LVG_HAS_VOLUME_TRANSFORM 1
+// Bricked textures with several levels of detail (createBrickedTexture(description, levels)).
+#define LVG_HAS_BRICK_LEVELS 1
 
 namespace lightGraphics
 {

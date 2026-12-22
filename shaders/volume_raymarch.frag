@@ -3,7 +3,8 @@
 layout(set = 1, binding = 0) uniform sampler3D volumeTexture;
 layout(set = 1, binding = 1) uniform sampler2D transferFunction;
 // Bricked volumes (3.3): volumeTexture is then an atlas of (brickSize + 2)^3 bricks and this
-// holds, per brick, the atlas slot in rgb and 255 in alpha when the brick is resident.
+// holds, per level-0 brick, the atlas slot of the finest resident brick covering it in rgb and
+// 255 - its level of detail in alpha (0: nothing resident).
 layout(set = 1, binding = 2) uniform sampler3D brickIndex;
 
 // Spare components carry the render style (lightVulkanGraphics 3.2) so the block keeps
@@ -84,7 +85,9 @@ vec4 fetchTexel(vec3 p)
 		return vec4(0.0);
 	}
 	vec3 slot = floor(entry.rgb * 255.0 + 0.5);
-	vec3 local = clamp(voxel - vec3(cell) * brick, vec3(0.0), vec3(brick));
+	// A level-L brick holds the volume at 1/2^L and starts at cell >> L.
+	int level = 255 - int(entry.a * 255.0 + 0.5);
+	vec3 local = clamp(voxel / float(1 << level) - vec3(cell >> level) * brick, vec3(0.0), vec3(brick));
 	vec3 atlasSize = vec3(textureSize(volumeTexture, 0));
 	return textureLod(volumeTexture, (slot * (brick + 2.0) + local + 1.0) / atlasSize, 0.0);
 }
