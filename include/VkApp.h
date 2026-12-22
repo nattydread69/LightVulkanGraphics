@@ -684,6 +684,17 @@ namespace lightGraphics
 		// Renders `volume` through `bricks`: its volumeTexture must be the atlas, and its
 		// volumeMin/Max span the whole `voxels` extent. An invalid handle detaches.
 		void setVolumeBricks(VolumeHandle volume, BrickedTextureHandle bricks);
+		// Levels of detail (LVG_HAS_BRICK_LEVELS): 1..8 levels sharing the one atlas. Level L
+		// is the volume at 1/2^L of `description.voxels` (rounded up), cut into bricks of the
+		// same size, so a level-L brick covers 2^L level-0 bricks along each axis. Samples come
+		// from the finest resident brick covering them; keep a coarse level resident and
+		// nothing is empty while finer bricks stream in. The calls above act on level 0.
+		BrickedTextureHandle createBrickedTexture(const BrickedTextureDescription& description, std::uint32_t levels);
+		std::size_t uploadBricks(BrickedTextureHandle handle, std::uint32_t level,
+			const std::vector<BrickUpload>& bricks, bool allowEviction = true);
+		void evictBricks(BrickedTextureHandle handle, std::uint32_t level, const std::vector<glm::uvec3>& bricks);
+		[[nodiscard]] bool isBrickResident(BrickedTextureHandle handle, std::uint32_t level, glm::uvec3 brick) const;
+		[[nodiscard]] glm::uvec3 brickGrid(BrickedTextureHandle handle, std::uint32_t level) const;
 
 		TransferFunctionHandle createTransferFunction(
 			const std::vector<TransferFunctionPoint>& points);
@@ -708,6 +719,10 @@ namespace lightGraphics
 		// Render style (MIP, MinIP, isosurface, average, shaded composite); 3.2+. A new
 		// volume starts as Composite without shading. Throws on a stale handle.
 		void setVolumeStyle(VolumeHandle handle, const VolumeStyleDescription& style);
+		// Places the volume (its volumeMin/Max box) in the world with an affine,
+		// invertible transform: rotation, mirroring, shear and translation. The clip plane
+		// stays in world space and the clip box in texture space. Identity restores the box.
+		void setVolumeTransform(VolumeHandle handle, const glm::mat4& localToWorld);
 		VolumeStyleDescription getVolumeStyle(VolumeHandle handle) const;
 
 		// ==================== FRAME CAPTURE ====================

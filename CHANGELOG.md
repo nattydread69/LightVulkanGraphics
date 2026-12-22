@@ -6,6 +6,17 @@ The format is based on Keep a Changelog, and the project follows semantic versio
 
 ## Unreleased
 
+### Levels of detail in bricked volumes
+- `createBrickedTexture(description, levels)` with per-level `uploadBricks` / `evictBricks` / `isBrickResident` /
+  `brickGrid`: up to eight levels share one atlas and each sample uses the finest resident brick covering it.
+  Feature macro `LVG_HAS_BRICK_LEVELS`. Existing calls act on level 0; no class or struct layout changed.
+
+### Volume transforms
+- `VkApp::setVolumeTransform(volume, localToWorld)` draws a volume rotated, mirrored, sheared or moved. The clip plane
+  stays in world space. Feature macro `LVG_HAS_VOLUME_TRANSFORM`. No class layout, descriptor or push-constant change;
+  `volume_raymarch.vert` now takes texture coordinates from the normal attribute of the proxy cube.
+  Checked by `volume_transform_integration_test`.
+
 ### macOS groundwork: Vulkan portability (MoltenVK)
 - `VkApp` and the splash screen enable `VK_KHR_portability_enumeration` and set `VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR`
   when the loader offers it. Since loader 1.3.216 MoltenVK is not enumerated without both, so on macOS no GPU was found.

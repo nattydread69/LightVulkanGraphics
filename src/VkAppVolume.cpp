@@ -18,6 +18,8 @@
 
 #include "VkApp.h"
 
+#include <optional>
+#include <map>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <array>
@@ -90,6 +92,69 @@ struct VolumePushConstants
 
 static_assert(sizeof(VolumePushConstants) == 128,
 	"Volume push constants must fit Vulkan's minimum guaranteed size");
+
+// Volume transforms, in a side table like the styles. Keyed by application and slot.
+struct VolumeTransform
+{
+	glm::mat4 localToWorld{1.0f};
+	glm::vec3 boxMinimum{0.0f};	// the bounds the proxy cube was built for
+	glm::vec3 boxMaximum{0.0f};
+};
+
+std::mutex& volumeTransformMutex()
+{
+	static std::mutex mutex;
+	return mutex;
+}
+
+std::map<std::pair<const VkApp*, std::uint32_t>, VolumeTransform>& volumeTransforms()
+{
+	static std::map<std::pair<const VkApp*, std::uint32_t>, VolumeTransform> transforms;
+	return transforms;
+}
+
+std::optional<VolumeTransform> transformFor(const VkApp* app, std::uint32_t slot)
+{
+	std::lock_guard<std::mutex> lock(volumeTransformMutex());
+	const auto it = volumeTransforms().find({app, slot});
+	return it == volumeTransforms().end() ? std::nullopt : std::optional<VolumeTransform>(it->second);
+}
+
+// The unit cube carrying texture coordinates in the normal attribute, its corners moved by
+// `transform` (in world space) when there is one. A mirroring transform turns the triangles
+// inside out, so their winding is reversed to keep the front faces in front.
+MeshData volumeProxyCube(const VolumeTransform* transform)
+{
+	const std::array<glm::vec3, 8> corners{{
+		{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0},
+		{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}}};
+	MeshData cube;
+	for (const glm::vec3& corner : corners)
+	{
+		MeshVertex vertex;
+		vertex.position = corner;
+		vertex.normal = corner;
+		if (transform)
+		{
+			const glm::vec3 extent = transform->boxMaximum - transform->boxMinimum;
+			const glm::vec3 world(transform->localToWorld *
+				glm::vec4(transform->boxMinimum + corner * extent, 1.0f));
+			vertex.position = (world - transform->boxMinimum) / extent;
+		}
+		cube.vertices.push_back(vertex);
+	}
+	cube.indices = {0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7,
+		0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2,
+		0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5};
+	if (transform && glm::determinant(glm::mat3(transform->localToWorld)) < 0.0f)
+	{
+		for (std::size_t i = 0; i + 2 < cube.indices.size(); i += 3)
+		{
+			std::swap(cube.indices[i + 1], cube.indices[i + 2]);
+		}
+	}
+	return cube;
+}
 
 }
 
@@ -518,7 +583,98 @@ namespace
 		Texture3DHandle indirection;
 		std::unique_ptr<BrickPool> pool;
 		std::size_t texelBytes = 0;
+		// Levels of detail: one pool, its grid stacked `levels` times along z; `index` mirrors
+		// the indirection texture (level-0 grid).
+		std::uint32_t levels = 1;
+		glm::uvec3 grid{0u};
+		std::vector<std::array<std::uint8_t, 4>> index;
 	};
+
+	constexpr std::uint32_t kMaxBrickLevels = 8;
+
+	glm::uvec3 levelGrid(const BrickedState& state, std::uint32_t level)
+	{
+		const std::uint32_t step = 1u << level;
+		return (state.grid + glm::uvec3(step - 1)) / step;
+	}
+
+	glm::uvec3 stackedBrick(const BrickedState& state, std::uint32_t level, glm::uvec3 brick)
+	{
+		if (level >= state.levels)
+		{
+			throw std::invalid_argument("Brick level out of range");
+		}
+		const glm::uvec3 g = levelGrid(state, level);
+		if (brick.x >= g.x || brick.y >= g.y || brick.z >= g.z)
+		{
+			throw std::invalid_argument("Brick coordinate outside the grid");
+		}
+		return {brick.x, brick.y, brick.z + state.grid.z * level};
+	}
+
+	std::size_t cellIndex(const BrickedState& state, glm::uvec3 cell)
+	{
+		return (static_cast<std::size_t>(cell.z) * state.grid.y + cell.y) * state.grid.x + cell.x;
+	}
+
+	// The level-0 cells a brick (given stacked) covers.
+	void markCells(const BrickedState& state, glm::uvec3 stacked, std::vector<std::size_t>& dirty)
+	{
+		const std::uint32_t level = stacked.z / state.grid.z;
+		const glm::uvec3 brick{stacked.x, stacked.y, stacked.z % state.grid.z};
+		const glm::uvec3 first = brick * (1u << level);
+		const glm::uvec3 last = glm::min(first + glm::uvec3(1u << level), state.grid);
+		for (std::uint32_t z = first.z; z < last.z; ++z)
+			for (std::uint32_t y = first.y; y < last.y; ++y)
+				for (std::uint32_t x = first.x; x < last.x; ++x)
+					dirty.push_back(cellIndex(state, {x, y, z}));
+	}
+
+	// The finest resident brick covering `cell`: its slot, and 255 - level in alpha.
+	std::array<std::uint8_t, 4> cellTexel(const BrickedState& state, glm::uvec3 cell)
+	{
+		for (std::uint32_t level = 0; level < state.levels; ++level)
+		{
+			const glm::uvec3 brick = cell / (1u << level);
+			const auto slot = state.pool->slotOf({brick.x, brick.y, brick.z + state.grid.z * level});
+			if (slot)
+			{
+				std::array<std::uint8_t, 4> texel = BrickPool::encode(slot);
+				texel[3] = static_cast<std::uint8_t>(255 - level);
+				return texel;
+			}
+		}
+		return BrickPool::encode(std::nullopt);
+	}
+
+	// Refreshes the mirror for the dirty cells and returns the texture regions to copy. They
+	// point into the mirror, so upload them while the state stays untouched.
+	std::vector<Texture3DRegionUpdate> indexRegions(BrickedState& state, std::vector<std::size_t>& dirty)
+	{
+		std::sort(dirty.begin(), dirty.end());
+		dirty.erase(std::unique(dirty.begin(), dirty.end()), dirty.end());
+		for (std::size_t i : dirty)
+		{
+			const glm::uvec3 cell{static_cast<std::uint32_t>(i % state.grid.x),
+				static_cast<std::uint32_t>((i / state.grid.x) % state.grid.y),
+				static_cast<std::uint32_t>(i / (static_cast<std::size_t>(state.grid.x) * state.grid.y))};
+			state.index[i] = cellTexel(state, cell);
+		}
+		std::vector<Texture3DRegionUpdate> regions;
+		if (dirty.size() > 64)
+		{
+			regions.push_back({{0u, 0u, 0u}, state.grid, state.index.data(), state.index.size() * 4});
+			return regions;
+		}
+		for (std::size_t i : dirty)
+		{
+			const glm::uvec3 cell{static_cast<std::uint32_t>(i % state.grid.x),
+				static_cast<std::uint32_t>((i / state.grid.x) % state.grid.y),
+				static_cast<std::uint32_t>(i / (static_cast<std::size_t>(state.grid.x) * state.grid.y))};
+			regions.push_back({cell, {1u, 1u, 1u}, state.index[i].data(), 4});
+		}
+		return regions;
+	}
 
 	struct AppBricks
 	{
@@ -871,7 +1027,16 @@ void VkApp::updateTexture3DRegions(
 
 BrickedTextureHandle VkApp::createBrickedTexture(const BrickedTextureDescription& description)
 {
+	return createBrickedTexture(description, 1u);
+}
+
+BrickedTextureHandle VkApp::createBrickedTexture(const BrickedTextureDescription& description, std::uint32_t levels)
+{
 	validateBrickedTextureDescription(description);
+	if (levels < 1 || levels > kMaxBrickLevels)
+	{
+		throw std::invalid_argument("A bricked texture has 1 to 8 levels");
+	}
 	const std::uint32_t padded = description.brickSize + 2;
 	VkPhysicalDeviceProperties properties{};
 	vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
@@ -928,7 +1093,10 @@ BrickedTextureHandle VkApp::createBrickedTexture(const BrickedTextureDescription
 	state.description = description;
 	state.atlas = atlas;
 	state.indirection = indirection;
-	state.pool = std::make_unique<BrickPool>(grid, description.atlasBricks);
+	state.pool = std::make_unique<BrickPool>(glm::uvec3(grid.x, grid.y, grid.z * levels), description.atlasBricks);
+	state.levels = levels;
+	state.grid = grid;
+	state.index.assign(static_cast<std::size_t>(grid.x) * grid.y * grid.z, {0, 0, 0, 0});
 	state.texelBytes = textureFormatByteSize(description.format);
 	state.alive = true;
 	return {index, state.generation};
@@ -979,18 +1147,21 @@ std::size_t VkApp::uploadBricks(
 	const std::vector<BrickUpload>& bricks,
 	bool allowEviction)
 {
-	// Regions are applied in one copy command, so no two may overlap: when a slot or an
-	// index texel is written twice in one batch (a brick evicted by a later one), the last
-	// write replaces the first.
-	struct IndexWrite
-	{
-		glm::uvec3 brick;
-		std::array<std::uint8_t, 4> texel;
-	};
-	std::vector<IndexWrite> indexWrites;
+	return uploadBricks(handle, 0u, bricks, allowEviction);
+}
+
+std::size_t VkApp::uploadBricks(
+	BrickedTextureHandle handle,
+	std::uint32_t level,
+	const std::vector<BrickUpload>& bricks,
+	bool allowEviction)
+{
+	// Regions are applied in one copy command, so no two may overlap: when a slot is written
+	// twice in one batch (a brick evicted by a later one), the last write replaces the first.
 	std::vector<Texture3DRegionUpdate> atlasRegions;
 	std::unordered_map<std::uint64_t, std::size_t> atlasAt;   // slot -> position
-	std::unordered_map<std::uint64_t, std::size_t> indexAt;   // brick -> position
+	std::vector<std::size_t> dirty;
+	std::vector<Texture3DRegionUpdate> index;
 	Texture3DHandle atlas;
 	Texture3DHandle indirection;
 	std::size_t placed = 0;
@@ -1001,30 +1172,20 @@ std::size_t VkApp::uploadBricks(
 		indirection = state.indirection;
 		const std::uint32_t padded = state.description.brickSize + 2;
 		const std::size_t expected = static_cast<std::size_t>(padded) * padded * padded * state.texelBytes;
-		const glm::uvec3 grid = state.pool->grid();
 		const glm::uvec3 slots = state.pool->atlasBricks();
-		auto writeIndex = [&](glm::uvec3 brick, const std::optional<glm::uvec3>& slot)
-		{
-			const std::uint64_t key = (static_cast<std::uint64_t>(brick.z) * grid.y + brick.y) * grid.x + brick.x;
-			const IndexWrite write{brick, BrickPool::encode(slot)};
-			auto found = indexAt.find(key);
-			if (found == indexAt.end())
-			{
-				indexAt[key] = indexWrites.size();
-				indexWrites.push_back(write);
-			}
-			else
-			{
-				indexWrites[found->second] = write;
-			}
-		};
+		// Reject the whole batch before any of it takes a slot.
 		for (const BrickUpload& upload : bricks)
 		{
 			if (upload.data == nullptr || upload.byteSize != expected)
 			{
 				throw std::invalid_argument("Brick upload must hold (brickSize + 2)^3 samples");
 			}
-			const auto placement = state.pool->acquire(upload.brick, allowEviction);
+			(void)stackedBrick(state, level, upload.brick);
+		}
+		for (const BrickUpload& upload : bricks)
+		{
+			const glm::uvec3 key = stackedBrick(state, level, upload.brick);
+			const auto placement = state.pool->acquire(key, allowEviction);
 			if (!placement)
 			{
 				continue;
@@ -1032,9 +1193,9 @@ std::size_t VkApp::uploadBricks(
 			++placed;
 			if (placement->evicted)
 			{
-				writeIndex(placement->evictedBrick, std::nullopt);
+				markCells(state, placement->evictedBrick, dirty);
 			}
-			writeIndex(upload.brick, placement->slot);
+			markCells(state, key, dirty);
 			const Texture3DRegionUpdate region{placement->slot * padded, {padded, padded, padded}, upload.data, upload.byteSize};
 			const std::uint64_t slotKey = (static_cast<std::uint64_t>(placement->slot.z) * slots.y +
 				placement->slot.y) * slots.x + placement->slot.x;
@@ -1049,22 +1210,22 @@ std::size_t VkApp::uploadBricks(
 				atlasRegions[found->second] = region;
 			}
 		}
-	}
-	std::vector<Texture3DRegionUpdate> indexRegions;
-	indexRegions.reserve(indexWrites.size());
-	for (const IndexWrite& write : indexWrites)
-	{
-		indexRegions.push_back({write.brick, {1u, 1u, 1u}, write.texel.data(), 4});
+		index = indexRegions(state, dirty);
 	}
 	updateTexture3DRegions(atlas, atlasRegions);
-	updateTexture3DRegions(indirection, indexRegions);
+	updateTexture3DRegions(indirection, index);
 	return placed;
 }
 
 void VkApp::evictBricks(BrickedTextureHandle handle, const std::vector<glm::uvec3>& bricks)
 {
-	std::vector<Texture3DRegionUpdate> regions;
-	const std::array<std::uint8_t, 4> empty = BrickPool::encode(std::nullopt);
+	evictBricks(handle, 0u, bricks);
+}
+
+void VkApp::evictBricks(BrickedTextureHandle handle, std::uint32_t level, const std::vector<glm::uvec3>& bricks)
+{
+	std::vector<std::size_t> dirty;
+	std::vector<Texture3DRegionUpdate> index;
 	Texture3DHandle indirection;
 	{
 		std::lock_guard<std::mutex> lock(brickMutex());
@@ -1072,34 +1233,46 @@ void VkApp::evictBricks(BrickedTextureHandle handle, const std::vector<glm::uvec
 		indirection = state.indirection;
 		for (const glm::uvec3& brick : bricks)
 		{
-			if (state.pool->release(brick))
+			const glm::uvec3 key = stackedBrick(state, level, brick);
+			if (state.pool->release(key))
 			{
-				regions.push_back({brick, {1u, 1u, 1u}, empty.data(), 4});
+				markCells(state, key, dirty);
 			}
 		}
+		index = indexRegions(state, dirty);
 	}
-	updateTexture3DRegions(indirection, regions);
+	updateTexture3DRegions(indirection, index);
 }
 
 void VkApp::evictAllBricks(BrickedTextureHandle handle)
 {
-	std::vector<glm::uvec3> all;
+	std::vector<Texture3DRegionUpdate> index;
+	Texture3DHandle indirection;
 	{
 		std::lock_guard<std::mutex> lock(brickMutex());
 		BrickedState& state = brickedState(this, handle, "evictAllBricks");
+		indirection = state.indirection;
+		std::vector<std::size_t> dirty;
 		const glm::uvec3 g = state.pool->grid();
 		for (std::uint32_t z = 0; z < g.z; ++z)
 			for (std::uint32_t y = 0; y < g.y; ++y)
 				for (std::uint32_t x = 0; x < g.x; ++x)
-					if (state.pool->resident({x, y, z})) all.push_back({x, y, z});
+					if (state.pool->release({x, y, z})) markCells(state, {x, y, z}, dirty);
+		index = indexRegions(state, dirty);
 	}
-	evictBricks(handle, all);
+	updateTexture3DRegions(indirection, index);
 }
 
 bool VkApp::isBrickResident(BrickedTextureHandle handle, glm::uvec3 brick) const
 {
+	return isBrickResident(handle, 0u, brick);
+}
+
+bool VkApp::isBrickResident(BrickedTextureHandle handle, std::uint32_t level, glm::uvec3 brick) const
+{
 	std::lock_guard<std::mutex> lock(brickMutex());
-	return brickedState(this, handle, "isBrickResident").pool->resident(brick);
+	const BrickedState& state = brickedState(this, handle, "isBrickResident");
+	return state.pool->resident(stackedBrick(state, level, brick));
 }
 
 std::size_t VkApp::residentBrickCount(BrickedTextureHandle handle) const
@@ -1117,7 +1290,18 @@ std::size_t VkApp::brickCapacity(BrickedTextureHandle handle) const
 glm::uvec3 VkApp::brickGrid(BrickedTextureHandle handle) const
 {
 	std::lock_guard<std::mutex> lock(brickMutex());
-	return brickedState(this, handle, "brickGrid").pool->grid();
+	return brickedState(this, handle, "brickGrid").grid;
+}
+
+glm::uvec3 VkApp::brickGrid(BrickedTextureHandle handle, std::uint32_t level) const
+{
+	std::lock_guard<std::mutex> lock(brickMutex());
+	const BrickedState& state = brickedState(this, handle, "brickGrid");
+	if (level >= state.levels)
+	{
+		throw std::invalid_argument("Brick level out of range");
+	}
+	return levelGrid(state, level);
 }
 
 void VkApp::setVolumeBricks(VolumeHandle volumeHandle, BrickedTextureHandle bricks)
@@ -1238,19 +1422,6 @@ VolumeHandle VkApp::createVolume(const VolumeRenderDescription& description)
 	{
 		throw std::invalid_argument("VolumeColorSource::TextureRgba requires an RGBA8_UNORM texture");
 	}
-	MeshData cube;
-	const std::array<glm::vec3, 8> positions{{
-		{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0},
-		{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}}};
-	for (const glm::vec3& position : positions)
-	{
-		MeshVertex vertex;
-		vertex.position = position;
-		cube.vertices.push_back(vertex);
-	}
-	cube.indices = {0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7,
-		0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2,
-		0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5};
 	const std::uint32_t index = freeVolumes_.empty()
 		? static_cast<std::uint32_t>(volumes_.size())
 		: freeVolumes_.back();
@@ -1264,7 +1435,7 @@ VolumeHandle VkApp::createVolume(const VolumeRenderDescription& description)
 	}
 	VolumeResource& volume = volumes_[index];
 	volume.description = description;
-	volume.proxyMesh = createStaticMesh(cube);
+	volume.proxyMesh = createStaticMesh(volumeProxyCube(nullptr));
 	try
 	{
 		createVolumeDescriptor(volume);
@@ -1306,6 +1477,54 @@ void VkApp::updateVolume(
 	VolumeResource& volume = volumes_[handle.index];
 	volume.description = description;
 	createVolumeDescriptor(volume);
+	// A transformed proxy cube depends on the bounds it was built for.
+	const std::optional<VolumeTransform> transform = transformFor(this, handle.index);
+	if (transform && (transform->boxMinimum != description.volumeMin || transform->boxMaximum != description.volumeMax))
+	{
+		setVolumeTransform(handle, transform->localToWorld);
+	}
+}
+
+void VkApp::setVolumeTransform(VolumeHandle handle, const glm::mat4& localToWorld)
+{
+	if (handle.index >= volumes_.size() || !volumes_[handle.index].alive ||
+		volumes_[handle.index].generation != handle.generation)
+	{
+		throw std::invalid_argument("setVolumeTransform received an invalid or stale volume handle");
+	}
+	for (int column = 0; column < 4; ++column)
+	{
+		for (int row = 0; row < 4; ++row)
+		{
+			if (!std::isfinite(localToWorld[column][row]))
+			{
+				throw std::invalid_argument("Volume transform must be finite");
+			}
+		}
+		if (localToWorld[column][3] != (column == 3 ? 1.0f : 0.0f))
+		{
+			throw std::invalid_argument("Volume transform must be affine");
+		}
+	}
+	if (std::fabs(glm::determinant(glm::mat3(localToWorld))) < 1.0e-6f)
+	{
+		throw std::invalid_argument("Volume transform must be invertible");
+	}
+	VolumeResource& volume = volumes_[handle.index];
+	const bool identity = localToWorld == glm::mat4(1.0f);
+	const VolumeTransform transform{localToWorld, volume.description.volumeMin, volume.description.volumeMax};
+	const MeshHandle proxy = createStaticMesh(volumeProxyCube(identity ? nullptr : &transform));
+	destroyMesh(volume.proxyMesh);
+	volume.proxyMesh = proxy;
+	std::lock_guard<std::mutex> lock(volumeTransformMutex());
+	if (identity)
+	{
+		volumeTransforms().erase({this, handle.index});
+	}
+	else
+	{
+		volumeTransforms()[{this, handle.index}] = transform;
+	}
 }
 
 void VkApp::drawVolume(VolumeHandle handle)
@@ -1362,6 +1581,10 @@ void VkApp::destroyVolume(VolumeHandle handle)
 	}
 	destroyMesh(volume.proxyMesh);
 	forgetStyle(this, handle.index);
+	{
+		std::lock_guard<std::mutex> lock(volumeTransformMutex());
+		volumeTransforms().erase({this, handle.index});
+	}
 	{
 		std::lock_guard<std::mutex> lock(brickMutex());
 		auto it = brickTables().find(this);
@@ -1665,6 +1888,21 @@ void VkApp::drawVolumeResource(
 		const glm::vec3 planeNormal = description.clipping.clipPlaneEnabled
 			? glm::normalize(description.clipping.clipPlaneNormal) : glm::vec3(0.0f);
 		push.clipPlane = glm::vec4(planeNormal, description.clipping.clipPlaneOffset);
+		const std::optional<VolumeTransform> transform =
+			transformFor(this, static_cast<std::uint32_t>(&volume - volumes_.data()));
+		if (transform)
+		{
+			// The ray march stays in the volume's own space: bring the camera and the
+			// (world-space) clip plane into it.
+			push.cameraWorld = glm::inverse(transform->localToWorld) * push.cameraWorld;
+			if (description.clipping.clipPlaneEnabled)
+			{
+				const glm::vec3 normal = glm::transpose(glm::mat3(transform->localToWorld)) * planeNormal;
+				const float offset = description.clipping.clipPlaneOffset -
+					glm::dot(planeNormal, glm::vec3(transform->localToWorld[3]));
+				push.clipPlane = glm::vec4(normal, offset);
+			}
+		}
 		push.clipBoxMinimum = glm::vec4(description.clipping.clipBoxMinimum, 0.0f);
 		push.clipBoxMaximum = glm::vec4(description.clipping.clipBoxMaximum, 0.0f);
 		push.settings = glm::vec4(description.densityScale, description.opacityScale,
