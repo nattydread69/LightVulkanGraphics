@@ -57,6 +57,8 @@
 #define LVG_HAS_VOLUME_DEPTH_OCCLUSION 1
 // VkApp::setObjectCastsShadow: leave a shape object out of the shadow maps.
 #define LVG_HAS_OBJECT_SHADOW_FLAG 1
+// ShaderSelection::SceneLit: mesh materials lit and shadowed by the scene's lights.
+#define LVG_HAS_SCENE_LIT 1
 
 namespace lightGraphics
 {
@@ -195,7 +197,13 @@ enum class ShaderSelection
 	//   layout(set = 0, binding = 2) uniform sampler2DArrayShadow shadowMaps;
 	// with ShaderLight and the shadow lookup (shadowInfo.x = layer or < 0, .y = depth bias, .z = normal bias, .w = strength) exactly as in
 	// shaders/flexible_shape.frag. A mesh casts shadows only when drawn with DrawOptions::castsShadow.
-	CustomTextured
+	CustomTextured,
+	// 3.14: VertexColorLit for a mesh that belongs in the lit scene: lit by the lights of addLight() and ambient light, and receiving their
+	// shadows, exactly as shape objects are (shaders/flexible_shape.frag), instead of by the fixed light of VertexColorLit and Textured. The
+	// vertex colour is multiplied by `MaterialDescription::textures[0]` sampled at (uv * parameters.xy), white when unset. parameters2.x is
+	// the roughness in [0, 1]; the default 1 has no highlight. As for every mesh material it casts shadows only when drawn with
+	// DrawOptions::castsShadow. The alpha of the vertex colour times that of the texture is the opacity.
+	SceneLit
 };
 
 struct ShaderProgramDescription

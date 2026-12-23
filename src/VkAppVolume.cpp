@@ -646,7 +646,8 @@ MaterialHandle VkApp::createMaterial(const MaterialDescription& description)
 	const bool textured = description.shaderProgram.selection == ShaderSelection::Textured ||
 		description.shaderProgram.selection == ShaderSelection::TexturedUnlit ||
 		description.shaderProgram.selection == ShaderSelection::TerrainSplat ||
-		description.shaderProgram.selection == ShaderSelection::CustomTextured;
+		description.shaderProgram.selection == ShaderSelection::CustomTextured ||
+		description.shaderProgram.selection == ShaderSelection::SceneLit;
 	// Textured materials: set 1 = their textures, and a fragment push constant (parameters) after the model matrix.
 	std::array<VkPushConstantRange, 2> pushRanges {};
 	pushRanges[0].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
@@ -1868,6 +1869,11 @@ VkPipeline VkApp::createMaterialPipeline(
 	{
 		vertexName = "textured_mesh.vert.spv";
 		fragmentName = "textured_mesh_unlit.frag.spv";
+	}
+	else if (description.shaderProgram.selection == ShaderSelection::SceneLit)
+	{
+		vertexName = "scene_lit_mesh.vert.spv";
+		fragmentName = "scene_lit_mesh.frag.spv";
 	}
 	const bool customShaders = description.shaderProgram.selection == ShaderSelection::Custom ||
 		description.shaderProgram.selection == ShaderSelection::CustomTextured;

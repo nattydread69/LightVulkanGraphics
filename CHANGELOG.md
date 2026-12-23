@@ -6,6 +6,13 @@ The format is based on Keep a Changelog, and the project follows semantic versio
 
 ## Unreleased
 
+### Mesh materials lit by the scene
+- `ShaderSelection::SceneLit`: a mesh material lit by `addLight()` and ambient light and receiving their shadows, as shape objects are, in place
+  of the fixed light of `VertexColorLit` and `Textured`. `textures[0]` is optional, `parameters.xy` tiles it and `parameters2.x` is the
+  roughness. Meshes cast shadows with `DrawOptions::castsShadow`, as before. Existing materials draw as they did. Feature macro
+  `LVG_HAS_SCENE_LIT`; the new enumerator is last, so no value or layout changed. New shaders `scene_lit_mesh.vert` and `.frag`.
+- Checked against the closed form of its lighting by `scene_lit_integration_test`.
+
 ### Shape objects can be left out of the shadow maps
 - `VkApp::setObjectCastsShadow(index, false)` (default `true`, so nothing changes for existing code) keeps a shape object, such as a guide
   line or a measurement marker, from casting shadows. It still receives them. Feature macro `LVG_HAS_OBJECT_SHADOW_FLAG`. No class or

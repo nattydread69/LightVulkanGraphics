@@ -506,6 +506,8 @@ lvg_compile_shader(vert textured_mesh)
 lvg_compile_shader(frag textured_mesh)
 lvg_compile_shader(frag textured_mesh_unlit)
 lvg_compile_shader(frag splat_terrain)
+lvg_compile_shader(vert scene_lit_mesh)
+lvg_compile_shader(frag scene_lit_mesh)
 lvg_compile_shader(vert screen_text)
 lvg_compile_shader(frag screen_text)
 lvg_compile_shader(vert fullscreen)
@@ -1202,6 +1204,15 @@ if (BUILD_TESTING)
 		add_test(
 			NAME scene_shadow_hook_integration_test
 			COMMAND scene_shadow_hook_integration_test
+		)
+		add_executable(scene_lit_integration_test
+			tests/scene_lit_integration.cpp
+		)
+		lvg_configure_build_tree_example(scene_lit_integration_test)
+		target_link_libraries(scene_lit_integration_test PRIVATE glfw)
+		add_test(
+			NAME scene_lit_integration_test
+			COMMAND scene_lit_integration_test
 		)
 		add_executable(volume_brick_levels_integration_test
 			tests/volume_brick_levels_integration.cpp
