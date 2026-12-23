@@ -42,6 +42,16 @@ The format is based on Keep a Changelog, and the project follows semantic versio
   without a GPU. No public header or class layout changed (ABI-compatible).
 - Not yet built or run on a Mac: app bundling, MoltenVK packaging and Retina scaling remain to be verified there.
 
+### 3.13: a vertex shader for the shadow pass
+- `ShaderProgramDescription::shadowVertexShader` (`CustomTextured` only; anything else with it set throws `std::invalid_argument`): a mesh drawn with that
+  material and `DrawOptions::castsShadow` is drawn into the shadow maps with this shader instead of the plain position-only one, so the shadow follows what the
+  material's own vertex shader does (displacement from a height map, wind, a pose). Inputs: `MeshVertex` at locations 0 to 3; vertex push constants
+  `mat4 lightViewProj` then `mat4 model`; set 1 = the material's textures (set 0 is not bound); depth only, no culling, the same bias as the other casters.
+  Empty (the default) keeps the old behaviour exactly. The pipeline is built with the material, rebuilt with the other custom pipelines, and freed with it.
+- Checked by `scene_shadow_hook_integration_test`: two casters whose camera view is clipped away, one with a shadow shader that shifts it 1.5 sideways; its shadow
+  on a wall (read from a frame capture) is where the shader put it, the plain caster's is where the mesh is, and the original place stays lit. Validation layers
+  (synchronisation included) clean.
+
 ### 3.12: scene velocity (per-object motion vectors)
 - `VkApp::setSceneVelocity(bool)` / `sceneVelocityActive()` and `PostInputKind::SceneVelocity`: with a post-process chain the scene pass gets a second
   colour attachment (RG16F, cleared to 0) that custom materials write their screen-space velocity into (`layout(location = 1) out vec2` in the

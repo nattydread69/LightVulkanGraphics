@@ -23,7 +23,10 @@ Mip chains are built on the CPU with a box filter (sRGB colour is averaged in li
 
 `MaterialDescription::textures` (16 slots = bindings 0-15 of descriptor set 1; 3.9 raised it from 10) and `parameters` / `parameters2` (two `vec4`s, fragment push
 constants) feed the built-in textured shaders. Unused slots sample a white texel. Since 3.11 a `CustomTextured` vertex shader can sample the same bindings (the
-layout's stage flags are vertex and fragment).
+layout's stage flags are vertex and fragment). Since 3.13 such a material can also give `ShaderProgramDescription::shadowVertexShader`, SPIR-V that draws its
+`castsShadow` meshes into the shadow maps: vertex inputs 0 to 3 as `MeshVertex`, vertex push constants `mat4 lightViewProj` then `mat4 model`, set 1 = the
+material's textures (do not declare set 0), `gl_Position = lightViewProj * (the world position your main vertex shader rasterises)`. Use it so that shadows follow
+a displacement. Without it the plain position-only shader is used. There is no fragment stage and no previous-position stream in the shadow pass.
 
 | `ShaderSelection` | Slots | Constants |
 |---|---|---|

@@ -1308,6 +1308,9 @@ namespace lightGraphics
 			VkPipelineLayout layout = VK_NULL_HANDLE;
 			// 3.4: descriptor set 1 (textured materials only; owned by the Texture2D side table).
 			VkDescriptorSet textureSet = VK_NULL_HANDLE;
+			// 3.13: ShaderProgramDescription::shadowVertexShader's depth-only pipeline (null when none, or while the shadow pass does not exist).
+			VkPipeline shadowPipeline = VK_NULL_HANDLE;
+			VkPipelineLayout shadowLayout = VK_NULL_HANDLE;
 		};
 
 		struct ScreenTextResource
@@ -1718,6 +1721,8 @@ namespace lightGraphics
 		void destroyCustomResources();
 		void rebuildCustomPipelines();
 		void advancePreviousVertices(); // 3.12: once per drawn frame, before recording (VkAppVolume.cpp)
+		// 3.13: the shadow-pass pipeline of a material with a shadowVertexShader (null if the shadow pass does not exist yet).
+		VkPipeline createMaterialShadowPipeline(const MaterialDescription& description, VkPipelineLayout shadowLayout);
 		VkPipeline createMaterialPipeline(
 			const MaterialDescription& description,
 			VkPipelineLayout layout);

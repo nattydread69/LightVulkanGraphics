@@ -1174,6 +1174,35 @@ if (BUILD_TESTING)
 			NAME scene_velocity_integration_test
 			COMMAND scene_velocity_integration_test
 		)
+		add_executable(scene_shadow_hook_integration_test
+			tests/scene_shadow_hook_integration.cpp
+		)
+		lvg_configure_build_tree_example(scene_shadow_hook_integration_test)
+		target_link_libraries(scene_shadow_hook_integration_test PRIVATE glfw)
+		set(LVG_TEST_SHADOW_SPVS "")
+		foreach(entry receiver.vert receiver.frag caster.vert caster.frag caster_shadow.vert)
+			string(REGEX MATCH "[^.]+$" stage "${entry}")
+			set(source "${PROJECT_SOURCE_DIR}/tests/shaders/shadow_hook_${entry}")
+			set(output "${SPV_DIR}/shadow_hook_${entry}.spv")
+			add_custom_command(
+				OUTPUT ${output}
+				COMMAND ${GLSLC} -fshader-stage=${stage} -o ${output} ${source}
+				DEPENDS ${source}
+			)
+			list(APPEND LVG_TEST_SHADOW_SPVS ${output})
+		endforeach()
+		add_custom_target(LvgTestShadowShaders DEPENDS ${LVG_TEST_SHADOW_SPVS})
+		add_dependencies(scene_shadow_hook_integration_test LvgTestShadowShaders)
+		target_compile_definitions(scene_shadow_hook_integration_test PRIVATE
+			LVG_TEST_SHADOW_RECEIVER_VERT_SPV="${SPV_DIR}/shadow_hook_receiver.vert.spv"
+			LVG_TEST_SHADOW_RECEIVER_FRAG_SPV="${SPV_DIR}/shadow_hook_receiver.frag.spv"
+			LVG_TEST_SHADOW_CASTER_VERT_SPV="${SPV_DIR}/shadow_hook_caster.vert.spv"
+			LVG_TEST_SHADOW_CASTER_FRAG_SPV="${SPV_DIR}/shadow_hook_caster.frag.spv"
+			LVG_TEST_SHADOW_HOOK_VERT_SPV="${SPV_DIR}/shadow_hook_caster_shadow.vert.spv")
+		add_test(
+			NAME scene_shadow_hook_integration_test
+			COMMAND scene_shadow_hook_integration_test
+		)
 		add_executable(volume_brick_levels_integration_test
 			tests/volume_brick_levels_integration.cpp
 		)

@@ -201,6 +201,14 @@ struct ShaderProgramDescription
 	ShaderSelection selection = ShaderSelection::VertexColorLit;
 	std::filesystem::path vertexShader;
 	std::filesystem::path fragmentShader;
+	// 3.13, CustomTextured only: SPIR-V of a vertex shader for the shadow pass. A mesh drawn with this material and DrawOptions::castsShadow is
+	// drawn into the shadow maps with it instead of the plain position-only shader, so shadows can follow what the vertex shader does to the
+	// mesh (displacement from a height map, wind, a pose). Empty = the plain shader, as before. Its interface: vertex inputs location 0..3 =
+	// MeshVertex (position, normal, colour, uv) in binding 0; push constants (vertex stage) = mat4 lightViewProj at offset 0 then mat4 model at
+	// offset 64; descriptor set 1 = the material's textures exactly as for the material's own vertex shader (set 0, the camera, is not bound:
+	// do not declare it); write gl_Position = lightViewProj * (the same world position the main vertex shader rasterises). There is no
+	// fragment shader (depth only), no previous-position stream, and no culling (both faces are drawn).
+	std::filesystem::path shadowVertexShader;
 };
 
 struct MaterialDescription

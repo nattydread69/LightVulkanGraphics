@@ -625,6 +625,11 @@ MaterialHandle VkApp::createMaterial(const MaterialDescription& description)
 		throw std::invalid_argument(
 			"VolumeRaymarch is managed by createVolume, not createMaterial");
 	}
+	const bool hasShadowShader = !description.shaderProgram.shadowVertexShader.empty();
+	if (hasShadowShader && description.shaderProgram.selection != ShaderSelection::CustomTextured)
+	{
+		throw std::invalid_argument("shadowVertexShader needs ShaderSelection::CustomTextured");
+	}
 	const std::uint32_t index = freeMaterials_.empty()
 		? static_cast<std::uint32_t>(materials_.size())
 		: freeMaterials_.back();
@@ -658,6 +663,8 @@ MaterialHandle VkApp::createMaterial(const MaterialDescription& description)
 	checkVk(vkCreatePipelineLayout(device_, &layoutInfo, nullptr, &material.layout),
 		"Failed to create custom material pipeline layout");
 	material.textureSet = VK_NULL_HANDLE;
+	material.shadowPipeline = VK_NULL_HANDLE;
+	material.shadowLayout = VK_NULL_HANDLE;
 	try
 	{
 		if (textured)
@@ -665,11 +672,41 @@ MaterialHandle VkApp::createMaterial(const MaterialDescription& description)
 			material.textureSet = createMaterialTextureSet(description);
 		}
 		material.pipeline = createMaterialPipeline(description, material.layout);
+		if (hasShadowShader)
+		{
+			// Shadow pass: set 1 = the material's textures (set 0 stays unbound), vertex push constants = light view-projection and model.
+			VkPushConstantRange shadowPush{};
+			shadowPush.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+			shadowPush.size = 2 * sizeof(glm::mat4);
+			VkPipelineLayoutCreateInfo shadowInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+			shadowInfo.setLayoutCount = 2;
+			shadowInfo.pSetLayouts = setLayouts.data();
+			shadowInfo.pushConstantRangeCount = 1;
+			shadowInfo.pPushConstantRanges = &shadowPush;
+			checkVk(vkCreatePipelineLayout(device_, &shadowInfo, nullptr, &material.shadowLayout),
+				"Failed to create custom material shadow pipeline layout");
+			material.shadowPipeline = createMaterialShadowPipeline(description, material.shadowLayout);
+		}
 	}
 	catch (...)
 	{
 		freeMaterialTextureSet(material.textureSet);
 		material.textureSet = VK_NULL_HANDLE;
+		if (material.pipeline != VK_NULL_HANDLE)
+		{
+			vkDestroyPipeline(device_, material.pipeline, nullptr);
+			material.pipeline = VK_NULL_HANDLE;
+		}
+		if (material.shadowPipeline != VK_NULL_HANDLE)
+		{
+			vkDestroyPipeline(device_, material.shadowPipeline, nullptr);
+			material.shadowPipeline = VK_NULL_HANDLE;
+		}
+		if (material.shadowLayout != VK_NULL_HANDLE)
+		{
+			vkDestroyPipelineLayout(device_, material.shadowLayout, nullptr);
+			material.shadowLayout = VK_NULL_HANDLE;
+		}
 		vkDestroyPipelineLayout(device_, material.layout, nullptr);
 		material.layout = VK_NULL_HANDLE;
 		freeMaterials_.push_back(index);
@@ -697,13 +734,18 @@ void VkApp::destroyMaterial(MaterialHandle handle)
 	rebuildOrderedDrawResources();
 	freeMaterialTextureSet(material.textureSet);
 	material.textureSet = VK_NULL_HANDLE;
-	retire([device = device_, pipeline = material.pipeline, layout = material.layout]()
+	retire([device = device_, pipeline = material.pipeline, layout = material.layout,
+		shadowPipeline = material.shadowPipeline, shadowLayout = material.shadowLayout]()
 	{
 		vkDestroyPipeline(device, pipeline, nullptr);
 		vkDestroyPipelineLayout(device, layout, nullptr);
+		if (shadowPipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, shadowPipeline, nullptr);
+		if (shadowLayout != VK_NULL_HANDLE) vkDestroyPipelineLayout(device, shadowLayout, nullptr);
 	});
 	material.pipeline = VK_NULL_HANDLE;
 	material.layout = VK_NULL_HANDLE;
+	material.shadowPipeline = VK_NULL_HANDLE;
+	material.shadowLayout = VK_NULL_HANDLE;
 	material.alive = false;
 	++material.generation;
 	freeMaterials_.push_back(handle.index);
@@ -1995,7 +2037,90 @@ void VkApp::rebuildCustomPipelines()
 			vkDestroyPipeline(device_, material.pipeline, nullptr);
 		}
 		material.pipeline = createMaterialPipeline(material.description, material.layout);
+		if (material.shadowPipeline != VK_NULL_HANDLE)
+		{
+			vkDestroyPipeline(device_, material.shadowPipeline, nullptr);
+			material.shadowPipeline = VK_NULL_HANDLE;
+		}
+		if (material.shadowLayout != VK_NULL_HANDLE)
+		{
+			material.shadowPipeline = createMaterialShadowPipeline(material.description, material.shadowLayout);
+		}
 	}
+}
+
+VkPipeline VkApp::createMaterialShadowPipeline(const MaterialDescription& description, VkPipelineLayout shadowLayout)
+{
+	if (shadowRenderPass_ == VK_NULL_HANDLE)
+	{
+		return VK_NULL_HANDLE; // built again by rebuildCustomPipelines() once the shadow pass exists
+	}
+	const std::vector<char> code = readFile(description.shaderProgram.shadowVertexShader.string());
+	VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+	moduleInfo.codeSize = code.size();
+	moduleInfo.pCode = reinterpret_cast<const std::uint32_t*>(code.data());
+	VkShaderModule module = VK_NULL_HANDLE;
+	checkVk(vkCreateShaderModule(device_, &moduleInfo, nullptr, &module), "Failed to create custom material shadow shader module");
+	VkPipelineShaderStageCreateInfo stage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+	stage.stage = VK_SHADER_STAGE_VERTEX_BIT;
+	stage.module = module;
+	stage.pName = "main";
+	const VkVertexInputBindingDescription binding{0, sizeof(MeshVertex), VK_VERTEX_INPUT_RATE_VERTEX};
+	const std::array<VkVertexInputAttributeDescription, 4> attributes{{
+		{0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(MeshVertex, position)},
+		{1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(MeshVertex, normal)},
+		{2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(MeshVertex, color)},
+		{3, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(MeshVertex, uv)}}};
+	VkPipelineVertexInputStateCreateInfo vertexInput{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+	vertexInput.vertexBindingDescriptionCount = 1;
+	vertexInput.pVertexBindingDescriptions = &binding;
+	vertexInput.vertexAttributeDescriptionCount = static_cast<std::uint32_t>(attributes.size());
+	vertexInput.pVertexAttributeDescriptions = attributes.data();
+	VkPipelineInputAssemblyStateCreateInfo inputAssembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+	inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+	// The same fixed state as the plain shadow pipelines (createShadowPipeline): map-sized viewport, no culling, a depth bias.
+	VkViewport viewport{};
+	viewport.width = static_cast<float>(shadowMapSize_);
+	viewport.height = static_cast<float>(shadowMapSize_);
+	viewport.maxDepth = 1.0f;
+	const VkRect2D scissor{{0, 0}, {shadowMapSize_, shadowMapSize_}};
+	VkPipelineViewportStateCreateInfo viewportState{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+	viewportState.viewportCount = 1;
+	viewportState.pViewports = &viewport;
+	viewportState.scissorCount = 1;
+	viewportState.pScissors = &scissor;
+	VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+	raster.polygonMode = VK_POLYGON_MODE_FILL;
+	raster.cullMode = VK_CULL_MODE_NONE;
+	raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+	raster.depthBiasEnable = VK_TRUE;
+	raster.depthBiasConstantFactor = 1.25f;
+	raster.depthBiasSlopeFactor = 1.75f;
+	raster.lineWidth = 1.0f;
+	VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+	multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+	VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+	depth.depthTestEnable = VK_TRUE;
+	depth.depthWriteEnable = VK_TRUE;
+	depth.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+	VkPipelineColorBlendStateCreateInfo colorBlend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+	VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+	info.stageCount = 1;
+	info.pStages = &stage;
+	info.pVertexInputState = &vertexInput;
+	info.pInputAssemblyState = &inputAssembly;
+	info.pViewportState = &viewportState;
+	info.pRasterizationState = &raster;
+	info.pMultisampleState = &multisample;
+	info.pDepthStencilState = &depth;
+	info.pColorBlendState = &colorBlend;
+	info.layout = shadowLayout;
+	info.renderPass = shadowRenderPass_;
+	VkPipeline pipeline = VK_NULL_HANDLE;
+	const VkResult result = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline);
+	vkDestroyShaderModule(device_, module, nullptr);
+	checkVk(result, "Failed to create custom material shadow pipeline");
+	return pipeline;
 }
 
 void VkApp::drawCustomMeshRequest(
@@ -2281,6 +2406,8 @@ void VkApp::destroyCustomResources()
 	{
 		if (material.pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device_, material.pipeline, nullptr);
 		if (material.layout != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, material.layout, nullptr);
+		if (material.shadowPipeline != VK_NULL_HANDLE) vkDestroyPipeline(device_, material.shadowPipeline, nullptr);
+		if (material.shadowLayout != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, material.shadowLayout, nullptr);
 	}
 	materials_.clear();
 	freeMaterials_.clear();

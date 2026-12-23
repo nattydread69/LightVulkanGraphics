@@ -785,6 +785,11 @@ namespace lightGraphics
 				vkDestroyPipeline(device_, material.pipeline, nullptr);
 				material.pipeline = VK_NULL_HANDLE;
 			}
+			if (material.shadowPipeline != VK_NULL_HANDLE)
+			{
+				vkDestroyPipeline(device_, material.shadowPipeline, nullptr);
+				material.shadowPipeline = VK_NULL_HANDLE;
+			}
 		}
 		if (riggedPipeline_ != VK_NULL_HANDLE)
 		{
@@ -3424,10 +3429,32 @@ namespace lightGraphics
 			{
 				vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowMeshPipeline_);
 				vkCmdPushConstants(cmd, shadowMeshPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
+				VkPipeline boundMeshPipeline = shadowMeshPipeline_;
 				for (const MeshDrawRequest* request : meshCasters)
 				{
 					const CustomMeshResource& mesh = customMeshes_[request->mesh.index];
 					const glm::mat4 model = request->transform.matrix();
+					// 3.13: a material with its own shadow vertex shader draws its meshes into the map with it (textures in set 1).
+					const MaterialResource* material = request->material.index < materials_.size() ? &materials_[request->material.index] : nullptr;
+					if (material && material->alive && material->shadowPipeline != VK_NULL_HANDLE && material->textureSet != VK_NULL_HANDLE)
+					{
+						vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, material->shadowPipeline);
+						boundMeshPipeline = material->shadowPipeline;
+						vkCmdPushConstants(cmd, material->shadowLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
+						vkCmdPushConstants(cmd, material->shadowLayout, VK_SHADER_STAGE_VERTEX_BIT, sizeof(push), sizeof(model), &model);
+						vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, material->shadowLayout, 1, 1, &material->textureSet, 0, nullptr);
+						const VkDeviceSize customOffset = 0;
+						vkCmdBindVertexBuffers(cmd, 0, 1, &mesh.vertexBuffer.buffer, &customOffset);
+						vkCmdBindIndexBuffer(cmd, mesh.indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
+						vkCmdDrawIndexed(cmd, mesh.indexCount, 1, 0, 0, 0);
+						continue;
+					}
+					if (boundMeshPipeline != shadowMeshPipeline_)
+					{
+						vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowMeshPipeline_);
+						boundMeshPipeline = shadowMeshPipeline_;
+						vkCmdPushConstants(cmd, shadowMeshPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
+					}
 					vkCmdPushConstants(cmd, shadowMeshPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, sizeof(push), sizeof(model), &model);
 					const VkDeviceSize meshOffset = 0;
 					vkCmdBindVertexBuffers(cmd, 0, 1, &mesh.vertexBuffer.buffer, &meshOffset);
