@@ -125,7 +125,7 @@ int main()
 	try
 	{
 		VkApp app;
-		app.init(160, 160, "LVG bricked volume integration test");
+		app.init(256, 256, "LVG bricked volume integration test");
 		app.setCameraLookAt({1.3f, 0.9f, 3.0f}, {0.0f, 0.0f, 0.0f});
 
 		const std::vector<std::uint16_t> data = wholeVolume();

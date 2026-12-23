@@ -66,7 +66,7 @@ int main()
 	try
 	{
 		VkApp app;
-		app.init(160, 160, "LVG volume transform integration test");
+		app.init(256, 256, "LVG volume transform integration test");
 
 		// Three blobs of different sizes: no symmetry to hide a wrong transform behind.
 		std::vector<std::uint16_t> data(kSide * kSide * kSide);

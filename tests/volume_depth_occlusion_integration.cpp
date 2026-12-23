@@ -42,7 +42,7 @@ using namespace lightGraphics;
 
 namespace
 {
-	constexpr std::uint32_t kSize = 96;
+	constexpr std::uint32_t kSize = 256; // not below ~200: some window managers enforce a minimum width and resize a smaller window after the first frame
 	constexpr float kExtinction = 0.7f; // per unit of the cube's own space
 
 	void require(bool condition, const std::string& message)

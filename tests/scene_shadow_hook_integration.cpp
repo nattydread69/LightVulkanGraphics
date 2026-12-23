@@ -37,7 +37,7 @@ using namespace lightGraphics;
 
 namespace
 {
-	constexpr std::uint32_t kSize = 128;
+	constexpr std::uint32_t kSize = 256; // not below ~200: some window managers enforce a minimum width and resize a smaller window after the first frame
 
 	void require(bool condition, const std::string& message)
 	{
