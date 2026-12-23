@@ -440,6 +440,10 @@ namespace lightGraphics
 		// Self-illumination for flexible shapes: 0 = normally lit, 1 = drawn at its full
 		// flat colour regardless of lights and shadows (projectiles, indicator lamps,
 		// holograms). Values in between blend. Quantised to 16 levels. (3.2+)
+		// Whether a shape object is drawn into the shadow maps (true by default). Turn it off
+		// for guide lines and markers, which should not shade the scene; it still receives
+		// shadows. See LVG_HAS_OBJECT_SHADOW_FLAG.
+		void setObjectCastsShadow(size_t index, bool castsShadow);
 		void setObjectEmissive(size_t index, float emissive);
 		float getObjectEmissive(size_t index) const;
 		void updateObjectProperties(size_t index, const glm::vec3& position,

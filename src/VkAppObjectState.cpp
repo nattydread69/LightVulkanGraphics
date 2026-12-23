@@ -629,6 +629,21 @@ namespace lightGraphics
 		return detail::appExtras(this).flagsFor(index).visible;
 	}
 
+	void VkApp::setObjectCastsShadow(size_t index, bool castsShadow)
+	{
+		assertOwnerThread("setObjectCastsShadow");
+		if (index >= _objects_.size())
+		{
+			throw std::out_of_range(makeObjectIndexMessage("setObjectCastsShadow", index, _objects_.size()));
+		}
+		detail::AppExtras& extras = detail::appExtras(this);
+		if (extras.objectFlags.size() < _objects_.size())
+		{
+			extras.objectFlags.resize(_objects_.size());
+		}
+		extras.objectFlags[index].castsShadow = castsShadow;
+	}
+
 	void VkApp::setObjectEmissive(size_t index, float emissive)
 	{
 		assertOwnerThread("setObjectEmissive");

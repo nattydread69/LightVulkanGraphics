@@ -55,6 +55,8 @@
 #define LVG_HAS_BRICK_LEVELS 1
 // VkApp::setVolumeDepthOcclusion: volumes stop at solid surfaces (on by default).
 #define LVG_HAS_VOLUME_DEPTH_OCCLUSION 1
+// VkApp::setObjectCastsShadow: leave a shape object out of the shadow maps.
+#define LVG_HAS_OBJECT_SHADOW_FLAG 1
 
 namespace lightGraphics
 {

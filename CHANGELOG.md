@@ -6,6 +6,11 @@ The format is based on Keep a Changelog, and the project follows semantic versio
 
 ## Unreleased
 
+### Shape objects can be left out of the shadow maps
+- `VkApp::setObjectCastsShadow(index, false)` (default `true`, so nothing changes for existing code) keeps a shape object, such as a guide
+  line or a measurement marker, from casting shadows. It still receives them. Feature macro `LVG_HAS_OBJECT_SHADOW_FLAG`. No class or
+  struct layout changed.
+
 ### Volumes stop at solid surfaces
 - A volume's ray march now ends at the opaque scene drawn before it, so a mesh inside or behind a fog is covered only by the fog in
   front of it (it used to be covered by all of it). On by default for volumes below `RenderLayer::Overlay`; `VkApp::setVolumeDepthOcclusion(volume, false)`

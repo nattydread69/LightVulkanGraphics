@@ -3295,7 +3295,7 @@ namespace lightGraphics
 				{
 					continue;
 				}
-				if (!shadowExtras.flagsFor(i).visible)
+				if (!shadowExtras.flagsFor(i).visible || !shadowExtras.flagsFor(i).castsShadow)
 				{
 					continue;
 				}

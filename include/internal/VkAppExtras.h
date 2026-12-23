@@ -33,6 +33,7 @@ namespace lightGraphics::detail
 	{
 		bool visible = true;
 		float emissive = 0.0f;
+		bool castsShadow = true;
 	};
 
 	// State added in 3.2 that would otherwise be new VkApp members. Keeping it in a
